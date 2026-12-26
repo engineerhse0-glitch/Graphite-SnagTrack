@@ -674,7 +674,12 @@ export async function ensureDefaultTradesAndDemoSeed() {
 
     // Repair any legacy image paths on locations and snag_photos
     for (const loc of allLocs) {
-      if (loc.floorPlanUrl && loc.floorPlanUrl !== GENERATED_IMAGES.floorPlan && !loc.floorPlanUrl.startsWith('data:')) {
+      if (
+        loc.floorPlanUrl &&
+        loc.floorPlanUrl !== GENERATED_IMAGES.floorPlan &&
+        !loc.floorPlanUrl.startsWith('data:') &&
+        !loc.floorPlanUrl.startsWith('zone:')
+      ) {
         await db
           .update(locations)
           .set({ floorPlanUrl: GENERATED_IMAGES.floorPlan, updatedAt: new Date() })

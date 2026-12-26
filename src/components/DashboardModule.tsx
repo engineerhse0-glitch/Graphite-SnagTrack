@@ -126,19 +126,19 @@ export const PortfolioDashboardModule: React.FC<PortfolioDashboardProps> = ({
       </h1>
 
       {/* 5 small tiles: totals across all active projects */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 items-stretch">
         <button
           type="button"
           onClick={() =>
             defaultProjectId &&
             onOpenProjectWorkspace(defaultProjectId, 'snags', 'all')
           }
-          className="text-left bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F] rounded-lg p-4 cursor-pointer transition-colors"
+          className="h-full flex flex-col justify-between text-left bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F] rounded-lg p-4 cursor-pointer transition-colors"
         >
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          <div className="text-xs font-medium leading-snug text-neutral-500 dark:text-neutral-400">
             Projects
           </div>
-          <div className="mt-1 text-2xl font-bold tabular-nums text-[#2B2E33] dark:text-white">
+          <div className="mt-3 text-2xl font-bold leading-none tabular-nums text-[#2B2E33] dark:text-white">
             {summary.projectsCount}
           </div>
         </button>
@@ -149,12 +149,12 @@ export const PortfolioDashboardModule: React.FC<PortfolioDashboardProps> = ({
             defaultProjectId &&
             onOpenProjectWorkspace(defaultProjectId, 'snags', 'open_all')
           }
-          className="text-left bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F] rounded-lg p-4 cursor-pointer transition-colors"
+          className="h-full flex flex-col justify-between text-left bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F] rounded-lg p-4 cursor-pointer transition-colors"
         >
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          <div className="text-xs font-medium leading-snug text-neutral-500 dark:text-neutral-400">
             Open snags
           </div>
-          <div className="mt-1 text-2xl font-bold tabular-nums text-[#B86A00]">
+          <div className="mt-3 text-2xl font-bold leading-none tabular-nums text-[#B86A00]">
             {summary.openSnags}
           </div>
         </button>
@@ -165,12 +165,12 @@ export const PortfolioDashboardModule: React.FC<PortfolioDashboardProps> = ({
             defaultProjectId &&
             onOpenProjectWorkspace(defaultProjectId, 'quality', 'open_all')
           }
-          className="text-left bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F] rounded-lg p-4 cursor-pointer transition-colors"
+          className="h-full flex flex-col justify-between text-left bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F] rounded-lg p-4 cursor-pointer transition-colors"
         >
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          <div className="text-xs font-medium leading-snug text-neutral-500 dark:text-neutral-400">
             Open quality issues
           </div>
-          <div className="mt-1 text-2xl font-bold tabular-nums text-[#2B2E33] dark:text-white">
+          <div className="mt-3 text-2xl font-bold leading-none tabular-nums text-[#2B2E33] dark:text-white">
             {summary.openQualityIssues}
           </div>
         </button>
@@ -181,12 +181,12 @@ export const PortfolioDashboardModule: React.FC<PortfolioDashboardProps> = ({
             defaultProjectId &&
             onOpenProjectWorkspace(defaultProjectId, 'snags', 'overdue')
           }
-          className="text-left bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F] rounded-lg p-4 cursor-pointer transition-colors"
+          className="h-full flex flex-col justify-between text-left bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F] rounded-lg p-4 cursor-pointer transition-colors"
         >
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          <div className="text-xs font-medium leading-snug text-neutral-500 dark:text-neutral-400">
             Overdue
           </div>
-          <div className="mt-1 text-2xl font-bold tabular-nums text-[#B3261E]">
+          <div className="mt-3 text-2xl font-bold leading-none tabular-nums text-[#B3261E]">
             {summary.overdue}
           </div>
         </button>
@@ -197,12 +197,12 @@ export const PortfolioDashboardModule: React.FC<PortfolioDashboardProps> = ({
             defaultProjectId &&
             onOpenProjectWorkspace(defaultProjectId, 'desnagging', 'closed')
           }
-          className="text-left bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F] rounded-lg p-4 cursor-pointer transition-colors"
+          className="h-full flex flex-col justify-between text-left bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F] rounded-lg p-4 cursor-pointer transition-colors"
         >
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          <div className="text-xs font-medium leading-snug text-neutral-500 dark:text-neutral-400">
             Closed this week
           </div>
-          <div className="mt-1 text-2xl font-bold tabular-nums text-[#2E7D32]">
+          <div className="mt-3 text-2xl font-bold leading-none tabular-nums text-[#2E7D32]">
             {summary.closedThisWeek}
           </div>
         </button>
@@ -352,18 +352,18 @@ export const MyProjectsInspectorModule: React.FC<MyProjectsInspectorProps> = ({
                   </h2>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3 text-sm">
-                  <div>
+                <div className="grid grid-cols-3 gap-3 text-sm items-start">
+                  <div className="min-w-0">
                     <div className="text-xs text-neutral-500">Client</div>
-                    <div className="font-semibold">{proj.client || '—'}</div>
+                    <div className="font-semibold break-words leading-snug">{proj.client || '—'}</div>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-xs text-neutral-500">Open snags</div>
                     <div className="font-semibold tabular-nums">{openCount}</div>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-xs text-neutral-500">Handover date</div>
-                    <div className="font-semibold">
+                    <div className="font-semibold whitespace-nowrap tabular-nums">
                       {formatDateGB(proj.handoverDate)}
                     </div>
                   </div>
@@ -788,40 +788,40 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
 
       {/* Project Summary Details */}
       <div className="bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 rounded-lg p-5">
-        <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 text-sm">
-          <div>
+        <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-x-6 gap-y-4 text-sm">
+          <div className="min-w-0">
             <dt className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
               Project no.
             </dt>
-            <dd className="mt-1 font-mono font-bold text-[#2B2E33] dark:text-white whitespace-nowrap">
+            <dd className="mt-1 font-mono font-bold text-[#2B2E33] dark:text-white break-words">
               {activeProject.contractNo}
             </dd>
           </div>
-          <div>
+          <div className="min-w-0">
             <dt className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
               Project name
             </dt>
-            <dd className="mt-1 font-bold text-[#2B2E33] dark:text-white whitespace-nowrap">
+            <dd className="mt-1 font-bold text-[#2B2E33] dark:text-white break-words leading-snug">
               {activeProject.name}
             </dd>
           </div>
-          <div>
+          <div className="min-w-0">
             <dt className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
               Client
             </dt>
-            <dd className="mt-1 font-semibold text-[#2B2E33] dark:text-white whitespace-nowrap">
+            <dd className="mt-1 font-semibold text-[#2B2E33] dark:text-white break-words leading-snug">
               {activeProject.client || '—'}
             </dd>
           </div>
-          <div>
+          <div className="min-w-0">
             <dt className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
               Main contractor
             </dt>
-            <dd className="mt-1 font-semibold text-[#2B2E33] dark:text-white whitespace-nowrap">
+            <dd className="mt-1 font-semibold text-[#2B2E33] dark:text-white break-words leading-snug">
               {mainContractorName}
             </dd>
           </div>
-          <div>
+          <div className="min-w-0">
             <dt className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
               Handover date
             </dt>
@@ -833,23 +833,23 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
       </div>
 
       {/* 5 Clickable Project KPI Tiles */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 items-stretch">
         <button
           type="button"
           onClick={() => {
             setSubTab('snags');
             setStatusFilter('open_all');
           }}
-          className={`text-left bg-white dark:bg-[#23262B] border rounded-lg p-4 cursor-pointer transition-colors ${
+          className={`h-full flex flex-col justify-between text-left bg-white dark:bg-[#23262B] border rounded-lg p-4 cursor-pointer transition-colors ${
             subTab === 'snags' && statusFilter === 'open_all'
               ? 'border-[#CF641F] ring-1 ring-[#CF641F]'
               : 'border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F]'
           }`}
         >
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          <div className="text-xs font-medium leading-snug text-neutral-500 dark:text-neutral-400">
             Open snags
           </div>
-          <div className="mt-1 text-2xl font-bold tabular-nums text-[#B86A00]">
+          <div className="mt-3 text-2xl font-bold leading-none tabular-nums text-[#B86A00]">
             {metrics.openSnags}
           </div>
         </button>
@@ -860,16 +860,16 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             setSubTab('quality');
             setStatusFilter('open_all');
           }}
-          className={`text-left bg-white dark:bg-[#23262B] border rounded-lg p-4 cursor-pointer transition-colors ${
+          className={`h-full flex flex-col justify-between text-left bg-white dark:bg-[#23262B] border rounded-lg p-4 cursor-pointer transition-colors ${
             subTab === 'quality'
               ? 'border-[#CF641F] ring-1 ring-[#CF641F]'
               : 'border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F]'
           }`}
         >
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          <div className="text-xs font-medium leading-snug text-neutral-500 dark:text-neutral-400">
             Open quality issues
           </div>
-          <div className="mt-1 text-2xl font-bold tabular-nums text-[#2B2E33] dark:text-white">
+          <div className="mt-3 text-2xl font-bold leading-none tabular-nums text-[#2B2E33] dark:text-white">
             {metrics.openQuality}
           </div>
         </button>
@@ -880,16 +880,16 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             setSubTab('desnagging');
             setStatusFilter('rectified');
           }}
-          className={`text-left bg-white dark:bg-[#23262B] border rounded-lg p-4 cursor-pointer transition-colors ${
+          className={`h-full flex flex-col justify-between text-left bg-white dark:bg-[#23262B] border rounded-lg p-4 cursor-pointer transition-colors ${
             subTab === 'desnagging' && statusFilter === 'rectified'
               ? 'border-[#CF641F] ring-1 ring-[#CF641F]'
               : 'border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F]'
           }`}
         >
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          <div className="text-xs font-medium leading-snug text-neutral-500 dark:text-neutral-400">
             De-snagging review
           </div>
-          <div className="mt-1 text-2xl font-bold tabular-nums text-[#2F5E9E]">
+          <div className="mt-3 text-2xl font-bold leading-none tabular-nums text-[#2F5E9E]">
             {metrics.awaitingVerify}
           </div>
         </button>
@@ -900,16 +900,16 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             setSubTab('snags');
             setStatusFilter('overdue');
           }}
-          className={`text-left bg-white dark:bg-[#23262B] border rounded-lg p-4 cursor-pointer transition-colors ${
+          className={`h-full flex flex-col justify-between text-left bg-white dark:bg-[#23262B] border rounded-lg p-4 cursor-pointer transition-colors ${
             statusFilter === 'overdue'
               ? 'border-[#CF641F] ring-1 ring-[#CF641F]'
               : 'border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F]'
           }`}
         >
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          <div className="text-xs font-medium leading-snug text-neutral-500 dark:text-neutral-400">
             Overdue
           </div>
-          <div className="mt-1 text-2xl font-bold tabular-nums text-[#B3261E]">
+          <div className="mt-3 text-2xl font-bold leading-none tabular-nums text-[#B3261E]">
             {metrics.overdue}
           </div>
         </button>
@@ -920,16 +920,16 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             setSubTab('desnagging');
             setStatusFilter('closed');
           }}
-          className={`text-left bg-white dark:bg-[#23262B] border rounded-lg p-4 cursor-pointer transition-colors ${
+          className={`h-full flex flex-col justify-between text-left bg-white dark:bg-[#23262B] border rounded-lg p-4 cursor-pointer transition-colors ${
             statusFilter === 'closed'
               ? 'border-[#CF641F] ring-1 ring-[#CF641F]'
               : 'border-neutral-200 dark:border-neutral-800 hover:border-[#CF641F]'
           }`}
         >
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          <div className="text-xs font-medium leading-snug text-neutral-500 dark:text-neutral-400">
             Closed / Verified
           </div>
-          <div className="mt-1 text-2xl font-bold tabular-nums text-[#2E7D32]">
+          <div className="mt-3 text-2xl font-bold leading-none tabular-nums text-[#2E7D32]">
             {metrics.closed}
           </div>
         </button>

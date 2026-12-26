@@ -47,6 +47,8 @@ export async function generateGraphitePdfReport(params: {
   signoffs: SignoffRecord[];
   includePhotos: boolean;
   disciplineFilter: string;
+  inspectorName?: string;
+  inspectorSignatureUrl?: string | null;
 }) {
   const {
     project,
@@ -57,6 +59,8 @@ export async function generateGraphitePdfReport(params: {
     signoffs,
     includePhotos,
     disciplineFilter,
+    inspectorName,
+    inspectorSignatureUrl,
   } = params;
 
   // A4 Landscape (297mm x 210mm)
@@ -361,28 +365,104 @@ export async function generateGraphitePdfReport(params: {
     }
   }
 
-  // 5. Digital Sign-Off Signatures Section (if any signoffs exist)
-  if (signoffs.length > 0) {
+  // 5. Digital Sign-Off Signatures Page (always includes saved Inspector signature automatically)
+  const latestConsultantSignoff = [...signoffs]
+    .reverse()
+    .find((s) => s.role === 'consultant_insp' && s.signatureImagePath);
+  const autoInspectorSig =
+    inspectorSignatureUrl || latestConsultantSignoff?.signatureImagePath || null;
+  const autoInspectorName =
+    inspectorName?.trim() || latestConsultantSignoff?.signerName || 'Consultant Inspector';
+
+  if (signoffs.length > 0 || autoInspectorSig) {
     doc.addPage('a4', 'landscape');
     drawGraphiteHeader('Digital Inspection Sign-Off Register');
 
-    const signoffRows = signoffs.map((sg) => [
-      sg.stage === 'joint_snagging' ? 'Joint Snagging Walk' : 'De-Snagging Verification',
-      sg.areaName,
-      sg.role.replace(/_/g, ' ').toUpperCase(),
-      sg.signerName,
-      formatDateGB(sg.signedAt),
-      sg.notes || 'Signed digitally on screen',
-    ]);
+    // Visual 4-role signature boxes with actual signature images
+    const roles = [
+      { key: 'contractor_rep', title: 'Contractor Representative' },
+      { key: 'consultant_insp', title: 'Consultant Inspector' },
+      { key: 'resident_engineer', title: 'Resident Engineer' },
+      { key: 'client_rep', title: 'Client Representative' },
+    ];
 
-    autoTable(doc, {
-      startY: 34,
-      margin: { left: 12, right: 12 },
-      head: [['Inspection Round', 'Area / Location', 'Signatory Role', 'Name', 'Date Signed', 'Notes']],
-      body: signoffRows,
-      styles: { fontSize: 8, cellPadding: 2.5 },
-      headStyles: { fillColor: [43, 46, 51], textColor: [255, 255, 255] },
-    });
+    for (let idx = 0; idx < roles.length; idx++) {
+      const r = roles[idx];
+      const x = 12 + idx * 69.5;
+      const y = 33;
+      const w = 64.5;
+      const h = 44;
+
+      doc.setDrawColor(195, 195, 195);
+      doc.setFillColor(252, 252, 252);
+      doc.roundedRect(x, y, w, h, 1, 1, 'FD');
+
+      doc.setFillColor(43, 46, 51);
+      doc.rect(x, y, w, 7, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.text(r.title, x + w / 2, y + 4.7, { align: 'center' });
+
+      const matched = [...signoffs].reverse().find((s) => s.role === r.key);
+      const isAutoInspector = r.key === 'consultant_insp' && !matched && !!autoInspectorSig;
+      const sigData = isAutoInspector
+        ? autoInspectorSig
+        : matched?.signatureImagePath || (r.key === 'consultant_insp' ? autoInspectorSig : null);
+      const displayName = isAutoInspector
+        ? autoInspectorName
+        : matched?.signerName || (r.key === 'consultant_insp' && autoInspectorSig ? autoInspectorName : '');
+      const displayDate = matched ? formatDateGB(matched.signedAt) : generatedDate;
+
+      if (sigData) {
+        const b64 = sigData.startsWith('data:image/')
+          ? sigData
+          : await loadImageAsBase64(sigData);
+        if (b64) {
+          const imgFormat = b64.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG';
+          try {
+            doc.addImage(b64, imgFormat, x + 5, y + 9.5, w - 10, 19);
+          } catch {
+            // Skip image if unreadable
+          }
+        }
+        doc.setDrawColor(215, 215, 215);
+        doc.line(x + 4, y + 30.5, x + w - 4, y + 30.5);
+        doc.setTextColor(43, 46, 51);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.text(displayName.slice(0, 30), x + 4, y + 35.5);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(100, 105, 112);
+        doc.text(`Date: ${displayDate}`, x + 4, y + 40);
+      } else {
+        doc.setTextColor(150, 150, 150);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.text('Awaiting Signature', x + w / 2, y + 24, { align: 'center' });
+      }
+    }
+
+    if (signoffs.length > 0) {
+      const signoffRows = signoffs.map((sg) => [
+        sg.stage === 'joint_snagging' ? 'Joint Snagging Walk' : 'De-Snagging Verification',
+        sg.areaName,
+        sg.role.replace(/_/g, ' ').toUpperCase(),
+        sg.signerName,
+        formatDateGB(sg.signedAt),
+        sg.notes || 'Signed digitally on screen',
+      ]);
+
+      autoTable(doc, {
+        startY: 84,
+        margin: { left: 12, right: 12, bottom: 18 },
+        head: [['Inspection Round', 'Area / Location', 'Signatory Role', 'Name', 'Date Signed', 'Notes']],
+        body: signoffRows,
+        styles: { fontSize: 8, cellPadding: 2.5 },
+        headStyles: { fillColor: [43, 46, 51], textColor: [255, 255, 255] },
+      });
+    }
   }
 
   // 6. Add Footer to Every Page: "GRAPHITE INTERNATIONAL LLC | project | generated date | Page x of y"
@@ -411,8 +491,10 @@ export function generateAreaHandoverCertificatePdf(params: {
   areaName: string;
   areaSnags: SnagRecord[];
   signoffs: SignoffRecord[];
+  inspectorName?: string;
+  inspectorSignatureUrl?: string | null;
 }) {
-  const { project, areaName, areaSnags, signoffs } = params;
+  const { project, areaName, areaSnags, signoffs, inspectorName, inspectorSignatureUrl } = params;
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',
@@ -505,14 +587,32 @@ export function generateAreaHandoverCertificatePdf(params: {
     doc.setFontSize(8);
     doc.text(r.title, x + 3, y + 6);
 
-    const matched = signoffs.find((s) => s.role === r.key);
+    const matched = [...signoffs].reverse().find((s) => s.role === r.key);
+    const useAutoInspector =
+      r.key === 'consultant_insp' && !matched && !!inspectorSignatureUrl;
     if (matched) {
       doc.setFont('helvetica', 'normal');
       doc.text(`Signed: ${matched.signerName}`, x + 3, y + 34);
       doc.text(`Date: ${formatDateGB(matched.signedAt)}`, x + 3, y + 40);
-      if (matched.signatureImagePath?.startsWith('data:image/')) {
+      const sigImg =
+        matched.signatureImagePath ||
+        (r.key === 'consultant_insp' ? inspectorSignatureUrl : null);
+      if (sigImg?.startsWith('data:image/')) {
         try {
-          doc.addImage(matched.signatureImagePath, 'PNG', x + 4, y + 10, 48, 18);
+          const fmt = sigImg.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG';
+          doc.addImage(sigImg, fmt, x + 4, y + 10, 48, 18);
+        } catch {
+          // ignore
+        }
+      }
+    } else if (useAutoInspector && inspectorSignatureUrl) {
+      doc.setFont('helvetica', 'normal');
+      doc.text(`Signed: ${inspectorName || 'Consultant Inspector'}`, x + 3, y + 34);
+      doc.text(`Date: ${formatDateGB(new Date())}`, x + 3, y + 40);
+      if (inspectorSignatureUrl.startsWith('data:image/')) {
+        try {
+          const fmt = inspectorSignatureUrl.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG';
+          doc.addImage(inspectorSignatureUrl, fmt, x + 4, y + 10, 48, 18);
         } catch {
           // ignore
         }

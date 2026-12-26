@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Camera,
   CheckCircle2,
@@ -8,6 +8,10 @@ import {
   Trash2,
   Send,
   MessageSquare,
+  MapPin,
+  Compass,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import type {
   Project,
@@ -21,6 +25,15 @@ import type {
   RoleType,
 } from '../types.ts';
 import { compressAndStampPhoto, consumeOfflineSnagNumber, getDeviceId } from '../lib/dexieDb.ts';
+import { GENERATED_IMAGES } from '../db/seedData.ts';
+import {
+  computeGridRefFromPin,
+  DEFAULT_FLOOR_PLAN_ZONES,
+  inferZoneMetaFromAreaName,
+  parseFloorPlanZone,
+  resolveContractorForDiscipline,
+  type PresetFloorPlanZone,
+} from '../lib/floorPlanUtils.ts';
 
 export interface MultiSnagDraftRow {
   id: string;
@@ -31,6 +44,8 @@ export interface MultiSnagDraftRow {
   category: SnagCategory;
   comments: string;
   photos: { storagePath: string; thumbPath: string; takenAt: string }[];
+  pinX?: number | null;
+  pinY?: number | null;
   savedSnagNo?: string;
 }
 
@@ -97,6 +112,86 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
   const [defaultArea, setDefaultArea] = useState<string>(
     projectAreas[0]?.name || 'Science Laboratory G-04'
   );
+  const [showFloorPlan, setShowFloorPlan] = useState<boolean>(true);
+  const [selectedPin, setSelectedPin] = useState<{
+    x: number;
+    y: number;
+    grid: string;
+    area: string;
+    discipline?: DisciplineType;
+    tradeCode?: string;
+    contractorName?: string;
+  } | null>(null);
+  const [activeDraftRowId, setActiveDraftRowId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (buildings.length > 0 && !buildings.some((b) => b.id === buildingId)) {
+      setBuildingId(buildings[0].id);
+    } else if (buildings.length === 0 && buildingId) {
+      setBuildingId('');
+    }
+  }, [buildings, buildingId]);
+
+  useEffect(() => {
+    if (levels.length > 0 && !levels.some((l) => l.id === levelId)) {
+      setLevelId(levels[0].id);
+    } else if (levels.length === 0 && levelId) {
+      setLevelId('');
+    }
+  }, [levels, levelId]);
+
+  const activeBuilding = buildings.find((b) => b.id === buildingId) || buildings[0] || null;
+  const activeLevel = levels.find((l) => l.id === levelId) || levels[0] || null;
+
+  const levelRooms = useMemo(
+    () =>
+      activeLevel
+        ? locations.filter(
+            (l) =>
+              l.projectId === project.id &&
+              l.type === 'area' &&
+              l.parentId === activeLevel.id
+          )
+        : projectAreas,
+    [locations, project.id, activeLevel, projectAreas]
+  );
+
+  const levelSnags = useMemo(
+    () =>
+      snags.filter(
+        (s) =>
+          !s.voided &&
+          (activeLevel ? s.levelId === activeLevel.id : true) &&
+          s.pinX !== null &&
+          s.pinY !== null
+      ),
+    [snags, activeLevel]
+  );
+
+  const isUsingDefaultPlan =
+    !activeLevel?.floorPlanUrl || activeLevel.floorPlanUrl === GENERATED_IMAGES.floorPlan;
+
+  const hasCustomZones = useMemo(
+    () => levelRooms.some((room) => !!parseFloorPlanZone(room)),
+    [levelRooms]
+  );
+
+  const visiblePresetZones: PresetFloorPlanZone[] = useMemo(
+    () => (isUsingDefaultPlan && !hasCustomZones ? DEFAULT_FLOOR_PLAN_ZONES : []),
+    [isUsingDefaultPlan, hasCustomZones]
+  );
+
+  const openSnagCountByRoom = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of snags) {
+      if (s.voided || s.status === 'closed') continue;
+      if (activeLevel && s.levelId !== activeLevel.id) continue;
+      const key = (s.area || '').trim().toLowerCase();
+      if (!key) continue;
+      map.set(key, (map.get(key) || 0) + 1);
+    }
+    return map;
+  }, [snags, activeLevel]);
 
   const contractorOrgs = useMemo(
     () => organisations.filter((o) => o.type === 'Contractor' || o.type === 'Subcontractor'),
@@ -200,10 +295,11 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
 
   const handleAddEmptyRow = () => {
     const defaultTrade = disciplineTrades[0]?.code || (discipline === 'civil' ? 'CON' : 'HVC');
+    const newId = `row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setDraftRows((prev) => [
       ...prev,
       {
-        id: `row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: newId,
         discipline,
         area: defaultArea || 'Inspection Area',
         grid: '',
@@ -211,8 +307,148 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
         category: 'B',
         comments: '',
         photos: [],
+        pinX: null,
+        pinY: null,
       },
     ]);
+    setActiveDraftRowId(newId);
+  };
+
+  const applyFloorPlanSelection = (selection: {
+    area: string;
+    grid: string;
+    pinX: number;
+    pinY: number;
+    discipline?: DisciplineType;
+    tradeCode?: string;
+    actionByOrgId?: string | null;
+  }) => {
+    const inferred = selection.area ? inferZoneMetaFromAreaName(selection.area) : null;
+    const nextDiscipline: DisciplineType =
+      selection.discipline || inferred?.discipline || discipline;
+    if (nextDiscipline !== discipline) {
+      setDiscipline(nextDiscipline);
+    }
+    if (selection.area) {
+      setDefaultArea(selection.area);
+    }
+
+    const matchedContractorId =
+      selection.actionByOrgId &&
+      contractorOrgs.some((o) => o.id === selection.actionByOrgId)
+        ? selection.actionByOrgId
+        : resolveContractorForDiscipline(
+            organisations,
+            nextDiscipline,
+            project.mainContractorOrgId
+          );
+    if (matchedContractorId) {
+      setActionByOrgId(matchedContractorId);
+    }
+    const contractorName = contractorOrgs.find((o) => o.id === matchedContractorId)?.name;
+
+    const desiredTrade = selection.tradeCode || inferred?.tradeCode;
+    const validTrade =
+      desiredTrade &&
+      trades.some((t) => t.code === desiredTrade && t.discipline === nextDiscipline)
+        ? desiredTrade
+        : trades.find((t) => t.discipline === nextDiscipline)?.code ||
+          (nextDiscipline === 'civil' ? 'CON' : 'HVC');
+
+    setSelectedPin({
+      x: selection.pinX,
+      y: selection.pinY,
+      grid: selection.grid,
+      area: selection.area,
+      discipline: nextDiscipline,
+      tradeCode: validTrade,
+      contractorName,
+    });
+
+    const explicitTarget = activeDraftRowId
+      ? draftRows.find((r) => r.id === activeDraftRowId && !r.savedSnagNo)
+      : undefined;
+    const firstEmptyUnsaved = draftRows.find((r) => !r.savedSnagNo && !r.comments.trim());
+    const targetRow = explicitTarget || firstEmptyUnsaved;
+
+    const summaryParts = [
+      selection.area ? `"${selection.area}"` : `Pin (${selection.pinX}%, ${selection.pinY}%)`,
+      `Grid ${selection.grid}`,
+      nextDiscipline.toUpperCase(),
+      `Trade ${validTrade}`,
+      ...(contractorName ? [contractorName] : []),
+    ].join(' · ');
+
+    if (targetRow) {
+      const targetIdx = draftRows.findIndex((r) => r.id === targetRow.id);
+      setDraftRows((prev) =>
+        prev.map((row) =>
+          row.id === targetRow.id
+            ? {
+                ...row,
+                discipline: nextDiscipline,
+                area: selection.area,
+                grid: selection.grid,
+                pinX: selection.pinX,
+                pinY: selection.pinY,
+                tradeCode: validTrade,
+              }
+            : row
+        )
+      );
+      setActiveDraftRowId(targetRow.id);
+      setBannerMsg(
+        `Row #${targetIdx + 1} updated — ${summaryParts}. Enter defect comment & photo below.`
+      );
+    } else {
+      const newId = `row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const nextIdx = draftRows.length + 1;
+      setDraftRows((prev) => [
+        ...prev,
+        {
+          id: newId,
+          discipline: nextDiscipline,
+          area: selection.area,
+          grid: selection.grid,
+          tradeCode: validTrade,
+          category: 'B',
+          comments: '',
+          photos: [],
+          pinX: selection.pinX,
+          pinY: selection.pinY,
+        },
+      ]);
+      setActiveDraftRowId(newId);
+      setBannerMsg(
+        `Row #${nextIdx} added — ${summaryParts}. Enter defect comment & photo below.`
+      );
+    }
+  };
+
+  const triggerRoomSelect = (room: LocationNode, customPinX?: number, customPinY?: number) => {
+    const zone = parseFloorPlanZone(room);
+    const inferred = inferZoneMetaFromAreaName(room.name);
+    const pinX =
+      customPinX !== undefined
+        ? customPinX
+        : zone
+        ? Math.round(zone.x + zone.w / 2)
+        : 50;
+    const pinY =
+      customPinY !== undefined
+        ? customPinY
+        : zone
+        ? Math.round(zone.y + zone.h / 2)
+        : 50;
+    applyFloorPlanSelection({
+      area: room.name,
+      grid: zone?.grid || inferred.grid || computeGridRefFromPin(pinX, pinY),
+      pinX,
+      pinY,
+      discipline: zone?.discipline || inferred.discipline,
+      tradeCode: zone?.tradeCode || inferred.tradeCode,
+      actionByOrgId: zone?.actionByOrgId,
+    });
   };
 
   const handleRemoveRow = (id: string) => {
@@ -272,11 +508,11 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
     setSavingRowId(row.id);
     setBannerMsg(null);
     try {
-      const { snagNo } = await consumeOfflineSnagNumber(project.id, discipline, snags);
+      const { snagNo } = await consumeOfflineSnagNumber(project.id, row.discipline, snags);
       await onCreateSnag({
         projectId: project.id,
         no: snagNo,
-        discipline,
+        discipline: row.discipline,
         buildingId: buildingId || null,
         levelId: levelId || null,
         area: row.area.trim() || defaultArea.trim() || 'General Area',
@@ -287,8 +523,8 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
         targetDate: computeTargetDate(row.category),
         actionByOrgId: actionByOrgId || project.mainContractorOrgId,
         beforePhotos: row.photos,
-        pinX: null,
-        pinY: null,
+        pinX: row.pinX ?? null,
+        pinY: row.pinY ?? null,
         clientUuid: `multi-${row.id}-${Date.now()}`,
         deviceId: getDeviceId(),
       });
@@ -318,11 +554,11 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
       let savedCount = 0;
       const tempSnags = [...snags];
       for (const row of filledRows) {
-        const { snagNo } = await consumeOfflineSnagNumber(project.id, discipline, tempSnags);
+        const { snagNo } = await consumeOfflineSnagNumber(project.id, row.discipline, tempSnags);
         await onCreateSnag({
           projectId: project.id,
           no: snagNo,
-          discipline,
+          discipline: row.discipline,
           buildingId: buildingId || null,
           levelId: levelId || null,
           area: row.area.trim() || defaultArea.trim() || 'General Area',
@@ -333,8 +569,8 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
           targetDate: computeTargetDate(row.category),
           actionByOrgId: actionByOrgId || project.mainContractorOrgId,
           beforePhotos: row.photos,
-          pinX: null,
-          pinY: null,
+          pinX: row.pinX ?? null,
+          pinY: row.pinY ?? null,
           clientUuid: `multi-batch-${row.id}-${Date.now()}`,
           deviceId: getDeviceId(),
         });
@@ -528,7 +764,15 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
               </label>
               <select
                 value={buildingId}
-                onChange={(e) => setBuildingId(e.target.value)}
+                onChange={(e) => {
+                  const newB = e.target.value;
+                  setBuildingId(newB);
+                  setSelectedPin(null);
+                  const firstLvl = locations.find(
+                    (l) => l.projectId === project.id && l.type === 'level' && l.parentId === newB
+                  );
+                  setLevelId(firstLvl?.id || '');
+                }}
                 className="w-full px-3 py-2 text-xs rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-neutral-900 dark:text-neutral-100"
               >
                 {buildings.map((b) => (
@@ -543,8 +787,11 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
                 Level / Floor
               </label>
               <select
-                value={levelId}
-                onChange={(e) => setLevelId(e.target.value)}
+                value={activeLevel?.id || ''}
+                onChange={(e) => {
+                  setLevelId(e.target.value);
+                  setSelectedPin(null);
+                }}
                 className="w-full px-3 py-2 text-xs rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-neutral-900 dark:text-neutral-100"
               >
                 {levels.map((l) => (
@@ -560,11 +807,17 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
               </label>
               <input
                 type="text"
+                list="snag-form-level-rooms"
                 value={defaultArea}
                 onChange={(e) => setDefaultArea(e.target.value)}
                 placeholder="e.g. Lift Lobby / Apt 104"
                 className="w-full px-3 py-2 text-xs rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-neutral-900 dark:text-neutral-100"
               />
+              <datalist id="snag-form-level-rooms">
+                {levelRooms.map((room) => (
+                  <option key={room.id} value={room.name} />
+                ))}
+              </datalist>
             </div>
             <div>
               <label className="block text-[11px] font-bold text-neutral-500 uppercase mb-1">
@@ -621,28 +874,404 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
         )}
       </div>
 
-      {/* MODE 1: MULTI-ITEM SNAG ENTRY LIST (Category + Inspector Comments + Upload/Take Picture) */}
+      {/* MODE 1: MULTI-ITEM SNAG ENTRY LIST (Floor Plan Picker + Category + Inspector Comments + Upload/Take Picture) */}
       {viewMode === 'multi_entry' && userRole !== 'con' && (
         <div className="space-y-4">
-          {draftRows.map((row, idx) => (
+          {/* Interactive Floor Plan Area Selector */}
+          <div className="rounded-lg bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 shadow-xs overflow-hidden">
+            <div className="px-4 sm:px-5 py-3 bg-[#F4F3F1] dark:bg-[#181A1D] border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded bg-[#CF641F]/15 text-[#CF641F] flex items-center justify-center shrink-0">
+                  <Compass className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold text-[#2B2E33] dark:text-white leading-snug">
+                    Floor plan — select area to start snagging
+                  </h2>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                    {activeBuilding?.name || 'Project Building'} · {activeLevel?.name || 'Level'}
+                    {' · '}Tap a room chip, mapped box, or any spot on the drawing
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedPin && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#FBEFE6] dark:bg-[#CF641F]/20 border border-[#CF641F]/50 text-[11px] font-semibold text-[#2B2E33] dark:text-white flex-wrap">
+                    <MapPin className="w-3.5 h-3.5 text-[#CF641F] shrink-0" />
+                    <span className="truncate max-w-[180px]">
+                      {selectedPin.area || 'Custom pin'}
+                    </span>
+                    <span className="font-mono text-[#CF641F]">
+                      {selectedPin.grid}
+                    </span>
+                    {selectedPin.discipline && (
+                      <span
+                        className={`px-1.5 py-px rounded text-[10px] font-bold uppercase ${
+                          selectedPin.discipline === 'mep'
+                            ? 'bg-[#2F5E9E] text-white'
+                            : 'bg-[#2B2E33] text-white'
+                        }`}
+                      >
+                        {selectedPin.discipline}
+                      </span>
+                    )}
+                    {selectedPin.tradeCode && (
+                      <span className="font-mono text-[10px] text-neutral-600 dark:text-neutral-200">
+                        {selectedPin.tradeCode}
+                      </span>
+                    )}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowFloorPlan((prev) => !prev)}
+                  className="px-3 py-1.5 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#23262B] hover:border-[#CF641F] text-xs font-semibold text-[#2B2E33] dark:text-neutral-100 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  {showFloorPlan ? (
+                    <>
+                      <ChevronUp className="w-3.5 h-3.5" />
+                      <span>Hide plan</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-3.5 h-3.5" />
+                      <span>Show plan</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {showFloorPlan && (
+              <div className="p-4 space-y-3">
+                {/* Quick-tap Room Chips */}
+                {levelRooms.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-neutral-500 mr-0.5 flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-[#CF641F]" />
+                      <span>Rooms on this floor:</span>
+                    </span>
+                    {levelRooms.map((room) => {
+                      const z = parseFloorPlanZone(room);
+                      const openCount = openSnagCountByRoom.get(room.name.trim().toLowerCase()) || 0;
+                      const isSelected =
+                        selectedPin?.area.trim().toLowerCase() === room.name.trim().toLowerCase();
+                      return (
+                        <button
+                          key={room.id}
+                          type="button"
+                          onClick={() => triggerRoomSelect(room)}
+                          className={`px-2.5 py-1 rounded border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                            isSelected
+                              ? 'border-[#CF641F] bg-[#CF641F] text-white'
+                              : 'border-neutral-300 dark:border-neutral-700 bg-[#F4F3F1] dark:bg-[#181A1D] hover:border-[#CF641F] hover:bg-[#CF641F]/10 text-[#2B2E33] dark:text-neutral-100'
+                          }`}
+                        >
+                          <span>{room.name}</span>
+                          {z?.grid && (
+                            <span
+                              className={`text-[10px] font-mono ${
+                                isSelected ? 'text-white/85' : 'text-neutral-500'
+                              }`}
+                            >
+                              ({z.grid})
+                            </span>
+                          )}
+                          {openCount > 0 && (
+                            <span
+                              className={`px-1.5 py-px rounded text-[10px] font-mono font-bold ${
+                                isSelected
+                                  ? 'bg-white text-[#CF641F]'
+                                  : 'bg-[#B86A00] text-white'
+                              }`}
+                            >
+                              {openCount}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Interactive Floor Plan Canvas */}
+                <div
+                  onClick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const pinX = Math.max(
+                      0,
+                      Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100))
+                    );
+                    const pinY = Math.max(
+                      0,
+                      Math.min(100, Math.round(((e.clientY - rect.top) / rect.height) * 100))
+                    );
+                    const matchedRoom = levelRooms.find((room) => {
+                      const z = parseFloorPlanZone(room);
+                      if (!z) return false;
+                      return pinX >= z.x && pinX <= z.x + z.w && pinY >= z.y && pinY <= z.y + z.h;
+                    });
+                    if (matchedRoom) {
+                      triggerRoomSelect(matchedRoom, pinX, pinY);
+                      return;
+                    }
+                    const matchedPreset = visiblePresetZones.find(
+                      (z) => pinX >= z.x && pinX <= z.x + z.w && pinY >= z.y && pinY <= z.y + z.h
+                    );
+                    if (matchedPreset) {
+                      applyFloorPlanSelection({
+                        area: matchedPreset.name,
+                        grid: matchedPreset.grid || computeGridRefFromPin(pinX, pinY),
+                        pinX,
+                        pinY,
+                        discipline: matchedPreset.discipline,
+                        tradeCode: matchedPreset.tradeCode,
+                      });
+                      return;
+                    }
+                    applyFloorPlanSelection({
+                      area: '',
+                      grid: computeGridRefFromPin(pinX, pinY),
+                      pinX,
+                      pinY,
+                    });
+                  }}
+                  className="relative w-full aspect-16/9 max-h-[420px] rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-700 bg-white cursor-crosshair select-none"
+                >
+                  <img
+                    src={activeLevel?.floorPlanUrl || GENERATED_IMAGES.floorPlan}
+                    alt={activeLevel ? `${activeLevel.name} Floor Plan` : 'Level Floor Plan'}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain bg-white"
+                  />
+
+                  {/* Clickable Custom Mapped Room Zones */}
+                  {levelRooms.map((room) => {
+                    const zone = parseFloorPlanZone(room);
+                    if (!zone) return null;
+                    const openCount = openSnagCountByRoom.get(room.name.trim().toLowerCase()) || 0;
+                    const isSelected =
+                      selectedPin?.area.trim().toLowerCase() === room.name.trim().toLowerCase();
+                    const isMep = zone.discipline === 'mep';
+                    return (
+                      <button
+                        key={room.id}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.parentElement!.getBoundingClientRect();
+                          const pinX = Math.max(
+                            0,
+                            Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100))
+                          );
+                          const pinY = Math.max(
+                            0,
+                            Math.min(100, Math.round(((e.clientY - rect.top) / rect.height) * 100))
+                          );
+                          triggerRoomSelect(room, pinX, pinY);
+                        }}
+                        style={{
+                          left: `${zone.x}%`,
+                          top: `${zone.y}%`,
+                          width: `${zone.w}%`,
+                          height: `${zone.h}%`,
+                        }}
+                        className={`absolute rounded border-2 flex flex-col items-center justify-center p-1 text-center transition-colors cursor-pointer group ${
+                          isSelected
+                            ? isMep
+                              ? 'border-[#2F5E9E] bg-[#2F5E9E]/30'
+                              : 'border-[#CF641F] bg-[#CF641F]/30'
+                            : isMep
+                            ? 'border-[#2F5E9E]/75 bg-[#2F5E9E]/12 hover:bg-[#2F5E9E]/25 hover:border-[#2F5E9E]'
+                            : 'border-[#CF641F]/75 bg-[#CF641F]/12 hover:bg-[#CF641F]/26 hover:border-[#CF641F]'
+                        }`}
+                        title={`Select ${room.name}${zone.grid ? ` (Grid ${zone.grid})` : ''}${zone.tradeCode ? ` · ${zone.tradeCode}` : ''}`}
+                      >
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold shadow-sm max-w-full truncate transition-colors ${
+                            isSelected
+                              ? isMep
+                                ? 'bg-[#2F5E9E] text-white'
+                                : 'bg-[#CF641F] text-white'
+                              : 'bg-white/95 text-[#2B2E33] group-hover:bg-[#2B2E33] group-hover:text-white'
+                          }`}
+                        >
+                          {room.name}
+                        </span>
+                        {openCount > 0 && (
+                          <span className="mt-0.5 px-1.5 py-px rounded bg-[#B86A00] text-white text-[9px] font-mono font-bold shadow-sm">
+                            {openCount} open
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+
+                  {/* Default Built-In CAD Room Zones (when no custom zones mapped yet) */}
+                  {visiblePresetZones.map((zone) => {
+                    const isSelected =
+                      selectedPin?.area.trim().toLowerCase() === zone.name.trim().toLowerCase();
+                    const isMep = zone.discipline === 'mep';
+                    return (
+                      <button
+                        key={zone.id}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.parentElement!.getBoundingClientRect();
+                          const pinX = Math.max(
+                            0,
+                            Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100))
+                          );
+                          const pinY = Math.max(
+                            0,
+                            Math.min(100, Math.round(((e.clientY - rect.top) / rect.height) * 100))
+                          );
+                          applyFloorPlanSelection({
+                            area: zone.name,
+                            grid: zone.grid,
+                            pinX,
+                            pinY,
+                            discipline: zone.discipline,
+                            tradeCode: zone.tradeCode,
+                          });
+                        }}
+                        style={{
+                          left: `${zone.x}%`,
+                          top: `${zone.y}%`,
+                          width: `${zone.w}%`,
+                          height: `${zone.h}%`,
+                        }}
+                        className={`absolute rounded border transition-colors cursor-pointer group ${
+                          isSelected
+                            ? isMep
+                              ? 'border-2 border-[#2F5E9E] bg-[#2F5E9E]/28'
+                              : 'border-2 border-[#CF641F] bg-[#CF641F]/28'
+                            : isMep
+                            ? 'border-[#2F5E9E]/45 bg-[#2F5E9E]/8 hover:bg-[#2F5E9E]/22 hover:border-[#2F5E9E]'
+                            : 'border-[#CF641F]/40 bg-[#CF641F]/6 hover:bg-[#CF641F]/20 hover:border-[#CF641F]'
+                        }`}
+                        title={`${zone.name} · Grid ${zone.grid} · ${zone.discipline.toUpperCase()} (${zone.tradeCode})`}
+                      >
+                        <span
+                          className={`sr-only`}
+                        >
+                          {zone.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {/* Existing Snag Pins */}
+                  {levelSnags.map((s) => {
+                    const bgColor =
+                      s.status === 'closed'
+                        ? 'bg-[#2E7D32]'
+                        : s.status === 'rectified'
+                        ? 'bg-[#2F5E9E]'
+                        : s.status === 'rejected'
+                        ? 'bg-[#B3261E]'
+                        : 'bg-[#B86A00]';
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectSnag(s.id);
+                        }}
+                        style={{ left: `${s.pinX}%`, top: `${s.pinY}%` }}
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded shadow-md border-2 border-white ${bgColor} text-white text-[10px] font-mono font-bold hover:scale-110 transition-transform cursor-pointer z-10`}
+                        title={`${s.no} · Cat. ${s.category} · ${s.description}`}
+                      >
+                        {s.no}
+                      </button>
+                    );
+                  })}
+
+                  {/* Active Selected Pin Marker */}
+                  {selectedPin && (
+                    <div
+                      style={{ left: `${selectedPin.x}%`, top: `${selectedPin.y}%` }}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none z-20 flex flex-col items-center"
+                    >
+                      <span className="w-7 h-7 rounded-full bg-[#CF641F] border-2 border-white shadow-lg flex items-center justify-center animate-pulse">
+                        <MapPin className="w-4 h-4 text-white" />
+                      </span>
+                      <span className="mt-0.5 px-1.5 py-px rounded bg-[#2B2E33] text-white text-[9px] font-mono font-bold shadow whitespace-nowrap">
+                        {selectedPin.grid}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Legend & Helper Text */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-500">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span>Zones:</span>
+                    <span className="text-[#CF641F] font-semibold">Civil</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#2F5E9E] font-semibold">MEP</span>
+                    <span aria-hidden="true">|</span>
+                    <span>Pins:</span>
+                    <span className="text-[#B86A00] font-semibold">Open</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#2F5E9E] font-semibold">Awaiting verify</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#B3261E] font-semibold">Rejected</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#2E7D32] font-semibold">Closed</span>
+                  </div>
+                  <span>Click any room to auto-fill area, grid, discipline, trade &amp; contractor</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {draftRows.map((row, idx) => {
+            const isActiveTarget = activeDraftRowId === row.id && !row.savedSnagNo;
+            const rowTrades = trades.filter((t) => t.discipline === row.discipline);
+            return (
             <div
               key={row.id}
-              className="rounded-lg bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 shadow-xs space-y-4"
+              onClick={() => {
+                if (!row.savedSnagNo) setActiveDraftRowId(row.id);
+              }}
+              className={`rounded-lg bg-white dark:bg-[#23262B] border p-4 sm:p-5 shadow-xs space-y-4 transition-colors ${
+                isActiveTarget
+                  ? 'border-[#CF641F] ring-1 ring-[#CF641F]/30'
+                  : 'border-neutral-200 dark:border-neutral-800'
+              }`}
             >
               {/* Top Row: Item Number + Area/Location + Trade + Category Selector (Cat A / B / C) */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-neutral-100 dark:border-neutral-800">
                 <div className="flex flex-wrap items-center gap-3 flex-1">
-                  <div className="w-8 h-8 rounded bg-[#2B2E33] text-white flex items-center justify-center text-xs font-mono font-bold shrink-0">
+                  <div
+                    className={`w-8 h-8 rounded text-white flex items-center justify-center text-xs font-mono font-bold shrink-0 ${
+                      isActiveTarget ? 'bg-[#CF641F]' : 'bg-[#2B2E33]'
+                    }`}
+                    title={isActiveTarget ? 'Active row linked to floor plan clicks' : undefined}
+                  >
                     {idx + 1}
                   </div>
 
                   {/* Location / Area Input */}
                   <div className="flex-1 min-w-[180px]">
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-0.5">
-                      Location / Room / Area
+                    <label className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-0.5">
+                      <span>Location / Room / Area</span>
+                      {typeof row.pinX === 'number' && typeof row.pinY === 'number' && (
+                        <span className="inline-flex items-center gap-0.5 text-[#CF641F] font-mono normal-case">
+                          <MapPin className="w-2.5 h-2.5" />
+                          <span>
+                            {row.pinX}%,{row.pinY}%
+                          </span>
+                        </span>
+                      )}
                     </label>
                     <input
                       type="text"
+                      list="snag-form-level-rooms"
                       value={row.area}
                       onChange={(e) => handleUpdateRow(row.id, 'area', e.target.value)}
                       placeholder="e.g. Lift Lobby / Column C4 / Apt 104"
@@ -664,6 +1293,45 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
                     />
                   </div>
 
+                  {/* Discipline Toggle (Civil / MEP) */}
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-0.5">
+                      Discipline
+                    </label>
+                    <div className="inline-flex rounded border border-neutral-300 dark:border-neutral-700 overflow-hidden">
+                      {(['civil', 'mep'] as DisciplineType[]).map((disc) => {
+                        const active = row.discipline === disc;
+                        return (
+                          <button
+                            key={disc}
+                            type="button"
+                            onClick={() => {
+                              const nextTrades = trades.filter((t) => t.discipline === disc);
+                              const nextTradeCode =
+                                nextTrades[0]?.code || (disc === 'civil' ? 'CON' : 'HVC');
+                              setDraftRows((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id
+                                    ? { ...r, discipline: disc, tradeCode: nextTradeCode }
+                                    : r
+                                )
+                              );
+                            }}
+                            className={`px-2.5 py-1.5 text-[11px] font-bold uppercase transition-colors cursor-pointer whitespace-nowrap ${
+                              active
+                                ? disc === 'mep'
+                                  ? 'bg-[#2F5E9E] text-white'
+                                  : 'bg-[#2B2E33] text-white'
+                                : 'bg-neutral-50 dark:bg-[#181A1D] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100'
+                            }`}
+                          >
+                            {disc}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   {/* Trade Selector */}
                   <div className="min-w-[170px]">
                     <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-0.5">
@@ -674,7 +1342,7 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
                       onChange={(e) => handleUpdateRow(row.id, 'tradeCode', e.target.value)}
                       className="w-full px-2.5 py-1.5 text-xs font-semibold rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#181A1D] text-neutral-900 dark:text-white"
                     >
-                      {disciplineTrades.map((t) => (
+                      {rowTrades.map((t) => (
                         <option key={t.code} value={t.code}>
                           {t.code} — {t.name}
                         </option>
@@ -840,7 +1508,8 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
 
           {/* Bottom Bar to Add More Rows or Save All */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
@@ -1017,7 +1686,7 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
                         )}
                       </div>
 
-                      {!isClosed ? (
+                      {!isClosed && userRole === 'con' ? (
                         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
                           <textarea
                             rows={2}
@@ -1059,7 +1728,15 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
                         </div>
                       ) : (
                         <div className="p-2.5 rounded bg-neutral-50 dark:bg-[#181A1D] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-800 dark:text-neutral-200">
-                          <strong>Rectified:</strong> {snag.actionTaken || 'Completed'}
+                          {isClosed || isRectified ? (
+                            <>
+                              <strong>Rectified:</strong> {snag.actionTaken || 'Completed'}
+                            </>
+                          ) : (
+                            <span className="text-neutral-500">
+                              Awaiting contractor rectification &amp; close-out photo.
+                            </span>
+                          )}
                         </div>
                       )}
 

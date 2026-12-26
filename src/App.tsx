@@ -9,7 +9,6 @@ import {
   ClipboardList,
   CloudOff,
   Compass,
-  Database,
   Eye,
   EyeOff,
   FileSpreadsheet,
@@ -76,7 +75,6 @@ import {
   CompaniesModule,
 } from './components/ProjectsAndTeamModule.tsx';
 import { InspectionChecklistModule } from './components/InspectionChecklistModule.tsx';
-import { DatabaseBackupModal } from './components/DatabaseBackupModal.tsx';
 import { FloorPlanManagerModule } from './components/FloorPlanManagerModule.tsx';
 
 type NavTab =
@@ -172,7 +170,6 @@ export default function App() {
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [showSyncDrawer, setShowSyncDrawer] = useState<boolean>(false);
   const [showNotifDrawer, setShowNotifDrawer] = useState<boolean>(false);
-  const [showBackupModal, setShowBackupModal] = useState<boolean>(false);
 
   // Modals & Drawers
   const [isNewSnagOpen, setIsNewSnagOpen] = useState<boolean>(false);
@@ -1340,17 +1337,6 @@ export default function App() {
             </div>
           )}
 
-          {(currentUserRole === 'pd' || currentUserRole === 're') && (
-            <button
-              type="button"
-              onClick={() => setShowBackupModal(true)}
-              className="w-full min-h-[38px] px-3 py-2 rounded-md border border-neutral-700 bg-neutral-800/70 hover:bg-[#CF641F] hover:border-[#CF641F] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <Database className="w-3.5 h-3.5" />
-              <span>Database backup</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={handleLogout}
@@ -1455,18 +1441,6 @@ export default function App() {
             </button>
 
             <PWAInstallButton />
-
-            {(currentUserRole === 'pd' || currentUserRole === 're') && (
-              <button
-                type="button"
-                onClick={() => setShowBackupModal(true)}
-                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-md border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
-                aria-label="Database backup"
-                title="Database backup"
-              >
-                <Database className="w-4 h-4 text-[#CF641F]" />
-              </button>
-            )}
 
             <button
               type="button"
@@ -1592,6 +1566,14 @@ export default function App() {
                       await apiFetch(`/api/locations/${locationId}`, {
                         method: 'DELETE',
                       });
+                    }}
+                    onCreateTrade={async (payload) => {
+                      const created = await apiFetch('/api/trades', {
+                        method: 'POST',
+                        body: JSON.stringify(payload),
+                      });
+                      await loadWorkspace();
+                      return created;
                     }}
                     onRefreshWorkspace={loadWorkspace}
                   />
@@ -1806,13 +1788,6 @@ export default function App() {
                         )}
                         organisations={bundle.organisations}
                         onOpenSnag={(s) => setSelectedSnagId(s.id)}
-                        onQuickVerifyClose={async (s) => {
-                          await handleTransitionStatus({
-                            snagId: s.id,
-                            toStatus: 'closed',
-                            note: 'Verified during site walk and closed.',
-                          });
-                        }}
                       />
                     )}
 
@@ -1823,6 +1798,8 @@ export default function App() {
                           (l) => l.projectId === activeProject.id
                         )}
                         snags={projectSnags}
+                        organisations={bundle.organisations}
+                        mainContractorOrgId={activeProject.mainContractorOrgId}
                         canManagePlans={currentUserRole === 'pd' || currentUserRole === 're'}
                         onOpenManagePlans={() => setActiveTab('floorplans_admin')}
                         onOpenSnag={(s) => setSelectedSnagId(s.id)}
@@ -1920,6 +1897,22 @@ export default function App() {
           userOrganisationId={bundle.currentUser.organisationId}
           initialPin={initialPinForNewSnag}
           onSubmitSnag={handleCreateSnag}
+          onCreateTrade={async (payload) => {
+            const created = await apiFetch('/api/trades', {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            });
+            await loadWorkspace();
+            return created;
+          }}
+          onCreateLocation={async (payload) => {
+            const created = await apiFetch('/api/locations', {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            });
+            await loadWorkspace();
+            return created;
+          }}
         />
       )}
 
@@ -1956,6 +1949,12 @@ export default function App() {
                 photos: newPhotos,
                 deviceId: getDeviceId(),
               }),
+            });
+            await loadWorkspace();
+          }}
+          onDeletePhoto={async (snagId, photoId) => {
+            await apiFetch(`/api/snags/${snagId}/photos/${photoId}`, {
+              method: 'DELETE',
             });
             await loadWorkspace();
           }}
@@ -2213,44 +2212,6 @@ export default function App() {
             </button>
           </div>
         </div>
-      )}
-
-      {/* DATABASE BACKUP & EXPORT MODAL (PD / RE ONLY) */}
-      {(currentUserRole === 'pd' || currentUserRole === 're') && (
-        <DatabaseBackupModal
-          isOpen={showBackupModal}
-          onClose={() => setShowBackupModal(false)}
-          onFetchBackup={() => apiFetch('/api/backup/export')}
-          onDownloadSourceZip={async (includeDatabase: boolean) => {
-            const url = `/api/backup/source-zip?includeDatabase=${includeDatabase ? 'true' : 'false'}`;
-            const res = await fetch(url, {
-              headers: {
-                Authorization: `Bearer ${idToken}`,
-                'x-persona-uid': activePersonaUid,
-              },
-            });
-            if (!res.ok) {
-              const errBody = await res.json().catch(() => ({}));
-              throw new Error(
-                errBody.error ||
-                  'Could not download ZIP archive. Open the AI Studio app link to download full source files.'
-              );
-            }
-            const blob = await res.blob();
-            const dateStamp = new Date().toISOString().split('T')[0];
-            const filename = includeDatabase
-              ? `graphite-complete-backup-${dateStamp}.zip`
-              : `graphite-source-code-${dateStamp}.zip`;
-            const objUrl = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = objUrl;
-            link.download = filename;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
-          }}
-        />
       )}
     </div>
   );

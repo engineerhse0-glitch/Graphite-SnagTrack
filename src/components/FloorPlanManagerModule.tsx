@@ -57,6 +57,12 @@ interface FloorPlanManagerModuleProps {
     payload: { name?: string; floorPlanUrl?: string }
   ) => Promise<void>;
   onDeleteLocation: (locationId: string) => Promise<void>;
+  onCreateTrade?: (payload: {
+    projectId: string;
+    discipline: DisciplineType;
+    code: string;
+    name: string;
+  }) => Promise<TradeItem>;
   onRefreshWorkspace: () => Promise<void>;
 }
 
@@ -70,6 +76,7 @@ export const FloorPlanManagerModule: React.FC<FloorPlanManagerModuleProps> = ({
   onCreateLocation,
   onUpdateLocation,
   onDeleteLocation,
+  onCreateTrade,
   onRefreshWorkspace,
 }) => {
   const activeProject =
@@ -137,6 +144,9 @@ export const FloorPlanManagerModule: React.FC<FloorPlanManagerModuleProps> = ({
     h: 18,
   });
   const [roomSaving, setRoomSaving] = useState(false);
+  const [addingTrade, setAddingTrade] = useState(false);
+  const [newTradeCode, setNewTradeCode] = useState('');
+  const [newTradeName, setNewTradeName] = useState('');
 
   // Quick bulk room text adder for active level
   const [quickRoomsText, setQuickRoomsText] = useState('');
@@ -1014,8 +1024,15 @@ export const FloorPlanManagerModule: React.FC<FloorPlanManagerModuleProps> = ({
                     Default Trade
                   </label>
                   <select
-                    value={roomTradeCode}
-                    onChange={(e) => setRoomTradeCode(e.target.value)}
+                    value={addingTrade ? '__add__' : roomTradeCode}
+                    onChange={(e) => {
+                      if (e.target.value === '__add__') {
+                        setAddingTrade(true);
+                      } else {
+                        setAddingTrade(false);
+                        setRoomTradeCode(e.target.value);
+                      }
+                    }}
                     className="w-full h-9 px-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-xs"
                   >
                     <option value="">Any</option>
@@ -1024,9 +1041,79 @@ export const FloorPlanManagerModule: React.FC<FloorPlanManagerModuleProps> = ({
                         {t.code}
                       </option>
                     ))}
+                    {onCreateTrade && (
+                      <option value="__add__">+ Add new trade...</option>
+                    )}
                   </select>
                 </div>
               </div>
+
+              {addingTrade && onCreateTrade && (
+                <div className="p-2 rounded border border-[#CF641F]/50 bg-[#CF641F]/5 space-y-2">
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={newTradeCode}
+                      onChange={(e) => setNewTradeCode(e.target.value.toUpperCase())}
+                      placeholder="Code"
+                      maxLength={8}
+                      className="w-20 h-8 px-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-xs font-mono uppercase"
+                    />
+                    <input
+                      type="text"
+                      value={newTradeName}
+                      onChange={(e) => setNewTradeName(e.target.value)}
+                      placeholder="Trade name"
+                      className="flex-1 min-w-0 h-8 px-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-xs"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingTrade(false);
+                        setNewTradeCode('');
+                        setNewTradeName('');
+                      }}
+                      className="h-7 px-2 rounded border border-neutral-300 dark:border-neutral-700 text-[11px] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!newTradeName.trim() || roomSaving}
+                      onClick={async () => {
+                        const cleanName = newTradeName.trim();
+                        const code = (newTradeCode.trim() || cleanName.slice(0, 3))
+                          .toUpperCase()
+                          .replace(/[^A-Z0-9_-]/g, '')
+                          .slice(0, 8);
+                        if (!cleanName || !code) return;
+                        setRoomSaving(true);
+                        try {
+                          const created = await onCreateTrade({
+                            projectId,
+                            discipline: roomDiscipline || 'civil',
+                            code,
+                            name: cleanName,
+                          });
+                          setRoomTradeCode(created.code);
+                          setAddingTrade(false);
+                          setNewTradeCode('');
+                          setNewTradeName('');
+                        } catch (err: any) {
+                          setErrorMessage(err?.message || 'Could not add trade.');
+                        } finally {
+                          setRoomSaving(false);
+                        }
+                      }}
+                      className="h-7 px-2.5 rounded bg-[#CF641F] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Add
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">

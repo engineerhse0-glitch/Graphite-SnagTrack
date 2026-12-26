@@ -197,7 +197,7 @@ export const SnagRegisterModule: React.FC<SnagRegisterModuleProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {selectedSnagIds.length > 0 && (
+            {userRole === 'con' && selectedSnagIds.length > 0 && (
               <button
                 type="button"
                 onClick={() => setShowBulkModal(true)}
@@ -402,7 +402,7 @@ export const SnagRegisterModule: React.FC<SnagRegisterModuleProps> = ({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-[#2B2E33] text-white font-semibold">
-                <th className="py-3 px-3 w-9 text-center">Sel</th>
+                {userRole === 'con' && <th className="py-3 px-3 w-9 text-center">Sel</th>}
                 <th className="py-3 px-3">No</th>
                 <th className="py-3 px-3">Cat</th>
                 <th className="py-3 px-3">Location / Area / Grid</th>
@@ -417,7 +417,10 @@ export const SnagRegisterModule: React.FC<SnagRegisterModuleProps> = ({
             <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800 tabular-nums">
               {paginatedSnags.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-sm text-neutral-500">
+                  <td
+                    colSpan={userRole === 'con' ? 10 : 9}
+                    className="py-12 text-center text-sm text-neutral-500"
+                  >
                     No snags match the current filter criteria.
                   </td>
                 </tr>
@@ -431,7 +434,8 @@ export const SnagRegisterModule: React.FC<SnagRegisterModuleProps> = ({
                   const aPhotos = snagPhotoList.filter((p) => p.stage === 'after');
                   const bCount = bPhotos.length;
                   const aCount = aPhotos.length;
-                  const canBulkSelect = s.status === 'open' || s.status === 'rejected';
+                  const canBulkSelect =
+                    userRole === 'con' && (s.status === 'open' || s.status === 'rejected');
                   const isSelected = selectedSnagIds.includes(s.id);
 
                   const catBg =
@@ -456,22 +460,24 @@ export const SnagRegisterModule: React.FC<SnagRegisterModuleProps> = ({
                       onClick={() => onOpenSnag(s)}
                       className="hover:bg-[#FBEFE6]/40 dark:hover:bg-neutral-800/50 cursor-pointer transition-colors"
                     >
-                      <td
-                        className="py-3 px-3 text-center"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (canBulkSelect) toggleSelectSnag(s.id);
-                        }}
-                      >
-                        {canBulkSelect && (
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => {}}
-                            className="rounded accent-[#CF641F] cursor-pointer"
-                          />
-                        )}
-                      </td>
+                      {userRole === 'con' && (
+                        <td
+                          className="py-3 px-3 text-center"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (canBulkSelect) toggleSelectSnag(s.id);
+                          }}
+                        >
+                          {canBulkSelect && (
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => {}}
+                              className="rounded accent-[#CF641F] cursor-pointer"
+                            />
+                          )}
+                        </td>
+                      )}
                       <td className="py-3 px-3 font-mono font-bold text-[#2B2E33] dark:text-white whitespace-nowrap">
                         {s.no}
                       </td>
@@ -654,7 +660,7 @@ export const SnagRegisterModule: React.FC<SnagRegisterModuleProps> = ({
       </div>
 
       {/* Bulk Contractor Rectification Modal */}
-      {showBulkModal && (
+      {userRole === 'con' && showBulkModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
           <div className="w-full max-w-lg rounded-lg bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-700 p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-neutral-200 dark:border-neutral-700 pb-3">

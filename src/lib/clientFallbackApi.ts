@@ -6,6 +6,7 @@ import {
   type Project,
   type ProjectMember,
   type LocationNode,
+  type TradeItem,
   type SnagRecord,
   type SnagPhoto,
   type SnagEvent,
@@ -63,6 +64,7 @@ interface ClientStore {
   signoffs: SignoffRecord[];
   numberBlocks: NumberBlock[];
   notifications: NotificationItem[];
+  customTrades?: TradeItem[];
 }
 
 function createInitialStore(): ClientStore {
@@ -616,13 +618,16 @@ export function handleClientFallbackApi(
       projects: visibleProjects,
       projectMembers: store.projectMembers,
       locations: store.locations.filter((l) => visibleProjIds.has(l.projectId)),
-      trades: DEFAULT_TRADES.map((t, idx) => ({
-        id: `trade-${idx + 1}`,
-        projectId: null,
-        discipline: t.discipline,
-        code: t.code,
-        name: t.name,
-      })),
+      trades: [
+        ...DEFAULT_TRADES.map((t, idx) => ({
+          id: `trade-${idx + 1}`,
+          projectId: null,
+          discipline: t.discipline,
+          code: t.code,
+          name: t.name,
+        })),
+        ...(store.customTrades || []),
+      ],
       snags: visibleSnags,
       photos: store.photos.filter((ph) => visibleSnagIds.has(ph.snagId)),
       events: store.events.filter((ev) => visibleSnagIds.has(ev.snagId)),
@@ -831,6 +836,46 @@ export function handleClientFallbackApi(
     store.locations = store.locations.filter((l) => l.id !== id && l.parentId !== id);
     saveStore(store);
     return { ok: true };
+  }
+
+  if (url === '/api/trades' && method === 'POST') {
+    const cleanDiscipline = body.discipline === 'mep' ? 'mep' : 'civil';
+    const cleanName = String(body.name || '').trim();
+    const cleanCode = String(body.code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 8);
+    if (!cleanCode || !cleanName) {
+      throw new Error('Trade code and name are required.');
+    }
+    const allTrades: TradeItem[] = [
+      ...DEFAULT_TRADES.map((t, idx) => ({
+        id: `trade-${idx + 1}`,
+        projectId: null,
+        discipline: t.discipline,
+        code: t.code,
+        name: t.name,
+      })),
+      ...(store.customTrades || []),
+    ];
+    const existing = allTrades.find(
+      (t) =>
+        t.discipline === cleanDiscipline &&
+        t.code.toUpperCase() === cleanCode &&
+        (!t.projectId || t.projectId === (body.projectId || null))
+    );
+    if (existing) return existing;
+    const trade: TradeItem = {
+      id: `trade-${Date.now()}`,
+      projectId: body.projectId || null,
+      discipline: cleanDiscipline,
+      code: cleanCode,
+      name: cleanName,
+    };
+    store.customTrades = [...(store.customTrades || []), trade];
+    saveStore(store);
+    return trade;
   }
 
   if (url === '/api/organisations' && method === 'POST') {
@@ -1098,6 +1143,16 @@ export function handleClientFallbackApi(
     });
     saveStore(store);
     return snag;
+  }
+
+  const deletePhotoMatch = url.match(/^\/api\/snags\/([^/]+)\/photos\/([^/]+)$/);
+  if (deletePhotoMatch && method === 'DELETE') {
+    const [, snagId, photoId] = deletePhotoMatch;
+    store.photos = store.photos.filter(
+      (ph) => !(ph.snagId === snagId && ph.id === photoId)
+    );
+    saveStore(store);
+    return { ok: true, id: photoId };
   }
 
   if (url === '/api/signoffs' && method === 'POST') {

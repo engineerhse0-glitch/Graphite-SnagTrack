@@ -288,6 +288,42 @@ app.post('/api/snags/:id/photos', requireAuth, async (req: AuthRequest, res) => 
   }
 });
 
+// 7b. Delete a Photo from a Snag
+app.delete('/api/snags/:id/photos/:photoId', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const snagId = req.params.id;
+    const photoId = req.params.photoId;
+    const usePg = await isDatabaseHealthy();
+
+    if (!usePg) {
+      const store = getServerMemoryDb();
+      const idx = store.snagPhotos.findIndex(
+        (p: any) => p.id === photoId && p.snagId === snagId
+      );
+      if (idx === -1) {
+        return res.status(404).json({ error: 'Photo not found.' });
+      }
+      store.snagPhotos.splice(idx, 1);
+      saveServerMemoryDb();
+      return res.json({ ok: true, id: photoId });
+    }
+
+    const deleted = await db
+      .delete(snagPhotos)
+      .where(and(eq(snagPhotos.id, photoId), eq(snagPhotos.snagId, snagId)))
+      .returning();
+
+    if (!deleted || deleted.length === 0) {
+      return res.status(404).json({ error: 'Photo not found.' });
+    }
+
+    res.json({ ok: true, id: photoId });
+  } catch (error: any) {
+    logApiError(req, error);
+    res.status(400).json({ error: error.message || 'Failed to delete photo' });
+  }
+});
+
 // 8. Void Snag with Reason (PD Only - No hard deletes!)
 app.post('/api/snags/:id/void', requireAuth, async (req: AuthRequest, res) => {
   try {
@@ -1263,15 +1299,34 @@ app.post('/api/locations/bulk-import', requireAuth, async (req: AuthRequest, res
 app.post('/api/trades', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { projectId, discipline, code, name } = req.body;
+    const cleanDiscipline = discipline === 'mep' ? 'mep' : 'civil';
+    const cleanName = String(name || '').trim();
+    const cleanCode = String(code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 8);
+    if (!cleanCode || !cleanName) {
+      return res.status(400).json({ error: 'Trade code and name are required.' });
+    }
     const usePg = await isDatabaseHealthy();
     if (!usePg) {
       const store = getServerMemoryDb();
+      const existing = store.trades.find(
+        (t: any) =>
+          t.discipline === cleanDiscipline &&
+          String(t.code || '').toUpperCase() === cleanCode &&
+          (!t.projectId || t.projectId === (projectId || null))
+      );
+      if (existing) {
+        return res.json(existing);
+      }
       const created = {
         id: `trade-${Date.now()}`,
         projectId: projectId || null,
-        discipline,
-        code: String(code || '').toUpperCase(),
-        name,
+        discipline: cleanDiscipline,
+        code: cleanCode,
+        name: cleanName,
         createdAt: new Date(),
         updatedAt: new Date(),
       };
@@ -1284,9 +1339,9 @@ app.post('/api/trades', requireAuth, async (req: AuthRequest, res) => {
       .insert(trades)
       .values({
         projectId: projectId || null,
-        discipline,
-        code: code.toUpperCase(),
-        name,
+        discipline: cleanDiscipline,
+        code: cleanCode,
+        name: cleanName,
       })
       .returning();
     res.json(created);

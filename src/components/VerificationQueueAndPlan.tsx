@@ -21,7 +21,13 @@ import {
   getStatusLabel,
 } from '../types.ts';
 import { GENERATED_IMAGES } from '../db/seedData.ts';
-import { computeGridRefFromPin, parseFloorPlanZone } from '../lib/floorPlanUtils.ts';
+import {
+  computeGridRefFromPin,
+  DEFAULT_FLOOR_PLAN_ZONES,
+  inferZoneMetaFromAreaName,
+  parseFloorPlanZone,
+  resolveContractorForDiscipline,
+} from '../lib/floorPlanUtils.ts';
 
 interface VerificationQueueProps {
   snags: SnagRecord[];
@@ -29,7 +35,6 @@ interface VerificationQueueProps {
   locations: LocationNode[];
   organisations: Organisation[];
   onOpenSnag: (snag: SnagRecord) => void;
-  onQuickVerifyClose: (snag: SnagRecord) => Promise<void>;
 }
 
 export const VerificationQueueModule: React.FC<VerificationQueueProps> = ({
@@ -38,7 +43,6 @@ export const VerificationQueueModule: React.FC<VerificationQueueProps> = ({
   locations,
   organisations,
   onOpenSnag,
-  onQuickVerifyClose,
 }) => {
   const locMap = useMemo(() => new Map(locations.map((l) => [l.id, l.name])), [locations]);
   const orgMap = useMemo(() => new Map(organisations.map((o) => [o.id, o.name])), [organisations]);
@@ -201,22 +205,15 @@ export const VerificationQueueModule: React.FC<VerificationQueueProps> = ({
                                   )}
                                 </div>
 
-                                {/* Quick Actions */}
+                                {/* Inspect Action (Close / Reject available inside inspection drawer) */}
                                 <div className="flex items-center gap-2 shrink-0">
                                   <button
                                     type="button"
-                                    onClick={() => onQuickVerifyClose(s)}
-                                    className="min-h-[44px] px-3.5 py-2 rounded-md bg-[#2E7D32] text-white text-xs font-bold hover:bg-green-800 transition-colors flex items-center gap-1.5 cursor-pointer"
-                                  >
-                                    <CheckCircle2 className="w-4 h-4" />
-                                    <span>Verify &amp; Close</span>
-                                  </button>
-                                  <button
-                                    type="button"
                                     onClick={() => onOpenSnag(s)}
-                                    className="min-h-[44px] px-3.5 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                                    className="min-h-[44px] px-4 py-2 rounded-md bg-[#CF641F] hover:bg-[#b55518] text-white text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
                                   >
-                                    Inspect / Reject
+                                    <span>Inspect</span>
+                                    <ChevronRight className="w-4 h-4" />
                                   </button>
                                 </div>
                               </div>
@@ -240,6 +237,8 @@ interface FloorPlanPinViewerProps {
   projectId: string;
   locations: LocationNode[];
   snags: SnagRecord[];
+  organisations?: Organisation[];
+  mainContractorOrgId?: string | null;
   canManagePlans?: boolean;
   onOpenManagePlans?: () => void;
   onOpenSnag: (snag: SnagRecord) => void;
@@ -250,6 +249,8 @@ export const FloorPlanPinViewer: React.FC<FloorPlanPinViewerProps> = ({
   projectId,
   locations,
   snags,
+  organisations = [],
+  mainContractorOrgId = null,
   canManagePlans,
   onOpenManagePlans,
   onOpenSnag,
@@ -332,9 +333,24 @@ export const FloorPlanPinViewer: React.FC<FloorPlanPinViewerProps> = ({
     return map;
   }, [snags, activeLevel]);
 
+  const isUsingDefaultPlan =
+    !activeLevel?.floorPlanUrl || activeLevel.floorPlanUrl === GENERATED_IMAGES.floorPlan;
+
+  const hasCustomZones = useMemo(
+    () => levelRooms.some((room) => !!parseFloorPlanZone(room)),
+    [levelRooms]
+  );
+
+  const visiblePresetZones = useMemo(
+    () => (isUsingDefaultPlan && !hasCustomZones ? DEFAULT_FLOOR_PLAN_ZONES : []),
+    [isUsingDefaultPlan, hasCustomZones]
+  );
+
   const triggerRoomSnag = (room: LocationNode, customPinX?: number, customPinY?: number) => {
     if (!activeLevel) return;
     const zone = parseFloorPlanZone(room);
+    const inferred = inferZoneMetaFromAreaName(room.name);
+    const nextDiscipline = zone?.discipline || inferred.discipline;
     const pinX =
       customPinX !== undefined
         ? customPinX
@@ -351,10 +367,12 @@ export const FloorPlanPinViewer: React.FC<FloorPlanPinViewerProps> = ({
       buildingId: selectedBuildingId || activeLevel.parentId || buildings[0]?.id || '',
       levelId: activeLevel.id,
       area: room.name,
-      grid: zone?.grid || computeGridRefFromPin(pinX, pinY),
-      discipline: zone?.discipline,
-      tradeCode: zone?.tradeCode,
-      actionByOrgId: zone?.actionByOrgId,
+      grid: zone?.grid || inferred.grid || computeGridRefFromPin(pinX, pinY),
+      discipline: nextDiscipline,
+      tradeCode: zone?.tradeCode || inferred.tradeCode,
+      actionByOrgId:
+        zone?.actionByOrgId ||
+        resolveContractorForDiscipline(organisations, nextDiscipline, mainContractorOrgId),
       pinX,
       pinY,
     });
@@ -469,6 +487,27 @@ export const FloorPlanPinViewer: React.FC<FloorPlanPinViewerProps> = ({
               triggerRoomSnag(matchedRoom, pinX, pinY);
               return;
             }
+            const matchedPreset = visiblePresetZones.find(
+              (z) => pinX >= z.x && pinX <= z.x + z.w && pinY >= z.y && pinY <= z.y + z.h
+            );
+            if (matchedPreset) {
+              onRaiseSnagAtPin({
+                buildingId: selectedBuildingId || activeLevel.parentId || buildings[0]?.id || '',
+                levelId: activeLevel.id,
+                area: matchedPreset.name,
+                grid: matchedPreset.grid || computeGridRefFromPin(pinX, pinY),
+                discipline: matchedPreset.discipline,
+                tradeCode: matchedPreset.tradeCode,
+                actionByOrgId: resolveContractorForDiscipline(
+                  organisations,
+                  matchedPreset.discipline,
+                  mainContractorOrgId
+                ),
+                pinX,
+                pinY,
+              });
+              return;
+            }
             onRaiseSnagAtPin({
               buildingId: selectedBuildingId || activeLevel.parentId || buildings[0]?.id || '',
               levelId: activeLevel.id,
@@ -524,6 +563,60 @@ export const FloorPlanPinViewer: React.FC<FloorPlanPinViewerProps> = ({
             );
           })}
 
+          {/* Default Built-In CAD Room Zones (when no custom zones mapped yet) */}
+          {visiblePresetZones.map((zone) => {
+            const isMep = zone.discipline === 'mep';
+            return (
+              <button
+                key={zone.id}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!activeLevel) return;
+                  const rect = e.currentTarget.parentElement!.getBoundingClientRect();
+                  const pinX = Math.max(
+                    0,
+                    Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100))
+                  );
+                  const pinY = Math.max(
+                    0,
+                    Math.min(100, Math.round(((e.clientY - rect.top) / rect.height) * 100))
+                  );
+                  onRaiseSnagAtPin({
+                    buildingId:
+                      selectedBuildingId || activeLevel.parentId || buildings[0]?.id || '',
+                    levelId: activeLevel.id,
+                    area: zone.name,
+                    grid: zone.grid,
+                    discipline: zone.discipline,
+                    tradeCode: zone.tradeCode,
+                    actionByOrgId: resolveContractorForDiscipline(
+                      organisations,
+                      zone.discipline,
+                      mainContractorOrgId
+                    ),
+                    pinX,
+                    pinY,
+                  });
+                }}
+                style={{
+                  left: `${zone.x}%`,
+                  top: `${zone.y}%`,
+                  width: `${zone.w}%`,
+                  height: `${zone.h}%`,
+                }}
+                className={`absolute rounded border transition-colors cursor-pointer ${
+                  isMep
+                    ? 'border-[#2F5E9E]/45 bg-[#2F5E9E]/8 hover:bg-[#2F5E9E]/22 hover:border-[#2F5E9E]'
+                    : 'border-[#CF641F]/40 bg-[#CF641F]/6 hover:bg-[#CF641F]/20 hover:border-[#CF641F]'
+                }`}
+                title={`Click to log ${zone.discipline.toUpperCase()} (${zone.tradeCode}) snag in ${zone.name} · Grid ${zone.grid}`}
+              >
+                <span className="sr-only">{zone.name}</span>
+              </button>
+            );
+          })}
+
           {levelSnags.map((s) => {
             const bgColor =
               s.status === 'closed'
@@ -552,8 +645,13 @@ export const FloorPlanPinViewer: React.FC<FloorPlanPinViewerProps> = ({
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between text-xs text-neutral-500 gap-2">
-          <div className="flex flex-wrap items-center gap-4">
-            <span>Status Legend:</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>Zones:</span>
+            <span className="text-[#CF641F] font-semibold">Civil</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-[#2F5E9E] font-semibold">MEP</span>
+            <span aria-hidden="true">|</span>
+            <span>Pins:</span>
             <span className="text-[#B86A00] font-semibold">Open (O)</span>
             <span aria-hidden="true">·</span>
             <span className="text-[#2F5E9E] font-semibold">Awaiting Verification</span>
@@ -562,7 +660,7 @@ export const FloorPlanPinViewer: React.FC<FloorPlanPinViewerProps> = ({
             <span aria-hidden="true">·</span>
             <span className="text-[#2E7D32] font-semibold">Closed (C)</span>
           </div>
-          <span>Click a room box or anywhere on the drawing to auto-fill and log a new snag</span>
+          <span>Click any room to auto-fill area, grid, discipline, trade &amp; contractor</span>
         </div>
       </div>
     </div>

@@ -11,6 +11,7 @@ import {
   Maximize2,
   RotateCcw,
   ShieldAlert,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -52,6 +53,7 @@ interface SnagDetailDrawerProps {
     snagId: string,
     photos: { storagePath: string; thumbPath: string; takenAt: string }[]
   ) => Promise<void>;
+  onDeletePhoto?: (snagId: string, photoId: string) => Promise<void>;
   onRequestExtension: (snagId: string, newDate: string, reason: string) => Promise<void>;
   onDecideExtension: (
     extId: string,
@@ -75,6 +77,7 @@ export const SnagDetailDrawer: React.FC<SnagDetailDrawerProps> = ({
   onTransitionStatus,
   onChangeTargetDate,
   onAddBeforePhotos,
+  onDeletePhoto,
   onRequestExtension,
   onDecideExtension,
   onVoidSnag,
@@ -200,6 +203,19 @@ export const SnagDetailDrawer: React.FC<SnagDetailDrawerProps> = ({
     } finally {
       setIsBusy(false);
       e.target.value = '';
+    }
+  };
+
+  const handleDeleteSavedPhoto = async (photoId: string) => {
+    if (!onDeletePhoto || snag.voided) return;
+    setErrorBanner(null);
+    setIsBusy(true);
+    try {
+      await onDeletePhoto(snag.id, photoId);
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Could not delete photo.');
+    } finally {
+      setIsBusy(false);
     }
   };
 
@@ -364,32 +380,32 @@ export const SnagDetailDrawer: React.FC<SnagDetailDrawerProps> = ({
               </p>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-neutral-200 dark:border-neutral-800 text-xs">
-              <div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3 pt-3 border-t border-neutral-200 dark:border-neutral-800 text-xs">
+              <div className="min-w-0">
                 <span className="text-neutral-500 block">Action By</span>
-                <span className="font-semibold text-[#2B2E33] dark:text-white">
+                <span className="font-semibold text-[#2B2E33] dark:text-white break-words leading-snug block mt-0.5">
                   {assignedOrgName}
                 </span>
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-neutral-500 block">Target Date</span>
                 <span
-                  className={`font-semibold tabular-nums ${
+                  className={`font-semibold tabular-nums block mt-0.5 ${
                     overdue ? 'text-[#B3261E] font-bold' : 'text-[#2B2E33] dark:text-white'
                   }`}
                 >
                   {formatDateGB(snag.targetDate)} {overdue ? '(OVERDUE)' : ''}
                 </span>
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-neutral-500 block">Raised By</span>
-                <span className="font-semibold text-[#2B2E33] dark:text-white">
+                <span className="font-semibold text-[#2B2E33] dark:text-white break-words leading-snug block mt-0.5">
                   {snag.createdByName || 'Inspector'} ({snag.source})
                 </span>
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-neutral-500 block">Verified / Closed</span>
-                <span className="font-semibold text-[#2B2E33] dark:text-white">
+                <span className="font-semibold text-[#2B2E33] dark:text-white break-words leading-snug block mt-0.5">
                   {snag.closedAt
                     ? `${formatDateGB(snag.closedAt)} by ${snag.verifiedByName}`
                     : 'Pending'}
@@ -452,6 +468,21 @@ export const SnagDetailDrawer: React.FC<SnagDetailDrawerProps> = ({
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
+                        {onDeletePhoto && isConsultant && !snag.voided && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteSavedPhoto(p.id);
+                            }}
+                            aria-label="Delete before photo"
+                            title="Delete photo"
+                            className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-black/70 hover:bg-[#B3261E] text-white flex items-center justify-center shadow-md border border-white/25 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                         <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-2 flex items-center justify-between text-[11px] text-white">
                           <span>BEFORE · {formatDateGB(p.takenAt)}</span>
                           <Maximize2 className="w-3.5 h-3.5" />
@@ -478,9 +509,9 @@ export const SnagDetailDrawer: React.FC<SnagDetailDrawerProps> = ({
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-2.5">
-                    {[...existingAfterPhotos, ...newAfterPhotos].map((p, idx) => (
+                    {existingAfterPhotos.map((p) => (
                       <div
-                        key={idx}
+                        key={p.id}
                         onClick={() =>
                           setLightboxImage({
                             url: p.storagePath,
@@ -495,6 +526,56 @@ export const SnagDetailDrawer: React.FC<SnagDetailDrawerProps> = ({
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
+                        {onDeletePhoto && (isConsultant || isContractorAssigned) && !snag.voided && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteSavedPhoto(p.id);
+                            }}
+                            aria-label="Delete after photo"
+                            title="Delete photo"
+                            className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-black/70 hover:bg-[#B3261E] text-white flex items-center justify-center shadow-md border border-white/25 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                        <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-2 flex items-center justify-between text-[11px] text-white">
+                          <span>AFTER · {formatDateGB(p.takenAt)}</span>
+                          <Maximize2 className="w-3.5 h-3.5" />
+                        </div>
+                      </div>
+                    ))}
+                    {newAfterPhotos.map((p, idx) => (
+                      <div
+                        key={`new-after-${idx}`}
+                        onClick={() =>
+                          setLightboxImage({
+                            url: p.storagePath,
+                            caption: `AFTER (Unsaved) · ${snag.no} · Taken ${formatDateTimeGB(p.takenAt)}`,
+                          })
+                        }
+                        className="relative group aspect-4/3 rounded overflow-hidden border border-neutral-200 dark:border-neutral-700 cursor-pointer bg-neutral-900"
+                      >
+                        <img
+                          src={p.storagePath}
+                          alt={`New after ${snag.no}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setNewAfterPhotos((prev) => prev.filter((_, i) => i !== idx));
+                          }}
+                          aria-label="Remove staged after photo"
+                          title="Delete photo"
+                          className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-black/70 hover:bg-[#B3261E] text-white flex items-center justify-center shadow-md border border-white/25 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                         <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-2 flex items-center justify-between text-[11px] text-white">
                           <span>AFTER · {formatDateGB(p.takenAt)}</span>
                           <Maximize2 className="w-3.5 h-3.5" />
@@ -510,8 +591,8 @@ export const SnagDetailDrawer: React.FC<SnagDetailDrawerProps> = ({
           {/* ROLE-BASED ACTION PANELS */}
           {!snag.voided && (
             <div className="space-y-4">
-              {/* A. Contractor Rectification Panel (status open or rejected) */}
-              {(isContractorAssigned || isConsultant) &&
+              {/* A. Contractor Rectification Panel (Contractor role only, status open or rejected) */}
+              {isContractorAssigned &&
                 (snag.status === 'open' || snag.status === 'rejected') && (
                   <div className="border border-[#CF641F]/40 bg-[#FBEFE6]/40 dark:bg-[#CF641F]/10 rounded-lg p-4 space-y-3">
                     <div className="flex items-center justify-between">
@@ -662,46 +743,48 @@ export const SnagDetailDrawer: React.FC<SnagDetailDrawerProps> = ({
                 </div>
               )}
 
-              {/* D. Target Date Extensions & Consultant Target Date Override */}
-              {snag.status !== 'closed' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* D. Target Date Extensions (Contractor) & Target Date Override (Consultant) */}
+              {snag.status !== 'closed' && (isContractorAssigned || isConsultant) && (
+                <div className="grid grid-cols-1 gap-4">
                   {/* Contractor Extension Request */}
-                  <div className="border border-neutral-200 dark:border-neutral-800 rounded-lg p-3.5 space-y-2.5">
-                    <h4 className="text-xs font-bold text-[#2B2E33] dark:text-white flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-[#CF641F]" />
-                      <span>Request Target Date Extension</span>
-                    </h4>
-                    <input
-                      type="date"
-                      value={extDateInput}
-                      onChange={(e) => setExtDateInput(e.target.value)}
-                      className="w-full min-h-[38px] px-2.5 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-xs tabular-nums"
-                    />
-                    <input
-                      type="text"
-                      value={extReasonInput}
-                      onChange={(e) => setExtReasonInput(e.target.value)}
-                      placeholder="Reason (e.g. material lead time / specialist test)"
-                      className="w-full min-h-[38px] px-2.5 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-xs"
-                    />
-                    <button
-                      type="button"
-                      disabled={!extDateInput || !extReasonInput.trim() || isBusy}
-                      onClick={async () => {
-                        setIsBusy(true);
-                        try {
-                          await onRequestExtension(snag.id, extDateInput, extReasonInput);
-                          setExtDateInput('');
-                          setExtReasonInput('');
-                        } finally {
-                          setIsBusy(false);
-                        }
-                      }}
-                      className="w-full min-h-[38px] rounded bg-[#2B2E33] text-white text-xs font-semibold hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
-                    >
-                      Submit Extension Request
-                    </button>
-                  </div>
+                  {isContractorAssigned && (
+                    <div className="border border-neutral-200 dark:border-neutral-800 rounded-lg p-3.5 space-y-2.5">
+                      <h4 className="text-xs font-bold text-[#2B2E33] dark:text-white flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-[#CF641F]" />
+                        <span>Request Target Date Extension</span>
+                      </h4>
+                      <input
+                        type="date"
+                        value={extDateInput}
+                        onChange={(e) => setExtDateInput(e.target.value)}
+                        className="w-full min-h-[38px] px-2.5 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-xs tabular-nums"
+                      />
+                      <input
+                        type="text"
+                        value={extReasonInput}
+                        onChange={(e) => setExtReasonInput(e.target.value)}
+                        placeholder="Reason (e.g. material lead time / specialist test)"
+                        className="w-full min-h-[38px] px-2.5 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={!extDateInput || !extReasonInput.trim() || isBusy}
+                        onClick={async () => {
+                          setIsBusy(true);
+                          try {
+                            await onRequestExtension(snag.id, extDateInput, extReasonInput);
+                            setExtDateInput('');
+                            setExtReasonInput('');
+                          } finally {
+                            setIsBusy(false);
+                          }
+                        }}
+                        className="w-full min-h-[38px] rounded bg-[#2B2E33] text-white text-xs font-semibold hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
+                      >
+                        Submit Extension Request
+                      </button>
+                    </div>
+                  )}
 
                   {/* Consultant Target Date Change & PD Void */}
                   {isConsultant && (

@@ -57,6 +57,20 @@ interface NewSnagModalProps {
     },
     keepLocationOpen: boolean
   ) => Promise<void>;
+  onCreateTrade?: (payload: {
+    projectId: string;
+    discipline: DisciplineType;
+    code: string;
+    name: string;
+  }) => Promise<TradeItem>;
+  onCreateLocation?: (payload: {
+    projectId: string;
+    parentId: string | null;
+    type: 'building' | 'level' | 'area' | 'grid';
+    name: string;
+    sortOrder?: number;
+    floorPlanUrl?: string;
+  }) => Promise<LocationNode>;
 }
 
 const QUICK_SNAG_PHRASES: Record<DisciplineType, string[]> = {
@@ -86,6 +100,8 @@ export const NewSnagModal: React.FC<NewSnagModalProps> = ({
   userOrganisationId,
   initialPin,
   onSubmitSnag,
+  onCreateTrade,
+  onCreateLocation,
 }) => {
   const buildings = useMemo(
     () => locations.filter((l) => l.projectId === project.id && l.type === 'building'),
@@ -148,6 +164,114 @@ export const NewSnagModal: React.FC<NewSnagModalProps> = ({
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
 
   const [showLocationFields, setShowLocationFields] = useState<boolean>(false);
+
+  // Inline "+ Add new..." state for dropdowns (Trade, Building, Floor/Level)
+  const [addingTrade, setAddingTrade] = useState(false);
+  const [newTradeCode, setNewTradeCode] = useState('');
+  const [newTradeName, setNewTradeName] = useState('');
+  const [addingBuilding, setAddingBuilding] = useState(false);
+  const [newBuildingName, setNewBuildingName] = useState('');
+  const [addingLevel, setAddingLevel] = useState(false);
+  const [newLevelName, setNewLevelName] = useState('');
+  const [dropdownBusy, setDropdownBusy] = useState(false);
+  const [dropdownError, setDropdownError] = useState<string | null>(null);
+
+  const handleAddCustomTrade = async () => {
+    if (!onCreateTrade) return;
+    const cleanName = newTradeName.trim();
+    const derivedCode = (
+      newTradeCode.trim() ||
+      cleanName
+        .replace(/[^a-zA-Z0-9\s]/g, '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((w) => w[0])
+        .join('')
+        .slice(0, 4) ||
+      cleanName.slice(0, 3)
+    )
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 8);
+    if (!cleanName || !derivedCode) {
+      setDropdownError('Enter a trade name to add.');
+      return;
+    }
+    setDropdownError(null);
+    setDropdownBusy(true);
+    try {
+      const created = await onCreateTrade({
+        projectId: project.id,
+        discipline,
+        code: derivedCode,
+        name: cleanName,
+      });
+      setTradeCode(created.code);
+      setNewTradeCode('');
+      setNewTradeName('');
+      setAddingTrade(false);
+    } catch (err: any) {
+      setDropdownError(err?.message || 'Could not add trade.');
+    } finally {
+      setDropdownBusy(false);
+    }
+  };
+
+  const handleAddCustomBuilding = async () => {
+    if (!onCreateLocation) return;
+    const cleanName = newBuildingName.trim();
+    if (!cleanName) {
+      setDropdownError('Enter a building name.');
+      return;
+    }
+    setDropdownError(null);
+    setDropdownBusy(true);
+    try {
+      const created = await onCreateLocation({
+        projectId: project.id,
+        parentId: null,
+        type: 'building',
+        name: cleanName,
+        sortOrder: buildings.length + 1,
+        floorPlanUrl: '',
+      });
+      setBuildingId(created.id);
+      setNewBuildingName('');
+      setAddingBuilding(false);
+    } catch (err: any) {
+      setDropdownError(err?.message || 'Could not add building.');
+    } finally {
+      setDropdownBusy(false);
+    }
+  };
+
+  const handleAddCustomLevel = async () => {
+    if (!onCreateLocation || !buildingId) return;
+    const cleanName = newLevelName.trim();
+    if (!cleanName) {
+      setDropdownError('Enter a floor / level name.');
+      return;
+    }
+    setDropdownError(null);
+    setDropdownBusy(true);
+    try {
+      const created = await onCreateLocation({
+        projectId: project.id,
+        parentId: buildingId,
+        type: 'level',
+        name: cleanName,
+        sortOrder: levels.length + 1,
+        floorPlanUrl: '',
+      });
+      setLevelId(created.id);
+      setNewLevelName('');
+      setAddingLevel(false);
+    } catch (err: any) {
+      setDropdownError(err?.message || 'Could not add level.');
+    } finally {
+      setDropdownBusy(false);
+    }
+  };
 
   // Sync Building -> Level -> Room/Grid/Trade defaults whenever modal opens from a floor plan click
   useEffect(() => {
@@ -484,8 +608,16 @@ export const NewSnagModal: React.FC<NewSnagModalProps> = ({
                   </label>
                   <select
                     id="snag-building"
-                    value={buildingId}
-                    onChange={(e) => setBuildingId(e.target.value)}
+                    value={addingBuilding ? '__add__' : buildingId}
+                    onChange={(e) => {
+                      if (e.target.value === '__add__') {
+                        setDropdownError(null);
+                        setAddingBuilding(true);
+                      } else {
+                        setAddingBuilding(false);
+                        setBuildingId(e.target.value);
+                      }
+                    }}
                     className="w-full min-h-[44px] px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-sm"
                   >
                     {buildings.map((b) => (
@@ -493,7 +625,40 @@ export const NewSnagModal: React.FC<NewSnagModalProps> = ({
                         {b.name}
                       </option>
                     ))}
+                    {onCreateLocation && (
+                      <option value="__add__">+ Add new building...</option>
+                    )}
                   </select>
+                  {addingBuilding && (
+                    <div className="mt-2 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={newBuildingName}
+                        onChange={(e) => setNewBuildingName(e.target.value)}
+                        placeholder="New building name"
+                        autoFocus
+                        className="flex-1 min-h-[38px] px-2.5 rounded border border-[#CF641F] bg-white dark:bg-[#181A1D] text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={dropdownBusy}
+                        onClick={() => void handleAddCustomBuilding()}
+                        className="min-h-[38px] px-3 rounded bg-[#CF641F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingBuilding(false);
+                          setNewBuildingName('');
+                        }}
+                        className="min-h-[38px] px-2 rounded border border-neutral-300 dark:border-neutral-700 text-xs cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -505,8 +670,16 @@ export const NewSnagModal: React.FC<NewSnagModalProps> = ({
                   </label>
                   <select
                     id="snag-level"
-                    value={levelId}
-                    onChange={(e) => setLevelId(e.target.value)}
+                    value={addingLevel ? '__add__' : levelId}
+                    onChange={(e) => {
+                      if (e.target.value === '__add__') {
+                        setDropdownError(null);
+                        setAddingLevel(true);
+                      } else {
+                        setAddingLevel(false);
+                        setLevelId(e.target.value);
+                      }
+                    }}
                     className="w-full min-h-[44px] px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-sm"
                   >
                     {levels.map((l) => (
@@ -514,7 +687,40 @@ export const NewSnagModal: React.FC<NewSnagModalProps> = ({
                         {l.name}
                       </option>
                     ))}
+                    {onCreateLocation && buildingId && (
+                      <option value="__add__">+ Add new floor / level...</option>
+                    )}
                   </select>
+                  {addingLevel && (
+                    <div className="mt-2 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={newLevelName}
+                        onChange={(e) => setNewLevelName(e.target.value)}
+                        placeholder="New floor / level name"
+                        autoFocus
+                        className="flex-1 min-h-[38px] px-2.5 rounded border border-[#CF641F] bg-white dark:bg-[#181A1D] text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={dropdownBusy}
+                        onClick={() => void handleAddCustomLevel()}
+                        className="min-h-[38px] px-3 rounded bg-[#CF641F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingLevel(false);
+                          setNewLevelName('');
+                        }}
+                        className="min-h-[38px] px-2 rounded border border-neutral-300 dark:border-neutral-700 text-xs cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -600,8 +806,16 @@ export const NewSnagModal: React.FC<NewSnagModalProps> = ({
               </label>
               <select
                 id="snag-trade"
-                value={tradeCode}
-                onChange={(e) => setTradeCode(e.target.value)}
+                value={addingTrade ? '__add__' : tradeCode}
+                onChange={(e) => {
+                  if (e.target.value === '__add__') {
+                    setDropdownError(null);
+                    setAddingTrade(true);
+                  } else {
+                    setAddingTrade(false);
+                    setTradeCode(e.target.value);
+                  }
+                }}
                 className="w-full min-h-[44px] px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-sm"
               >
                 {filteredTrades.map((t) => (
@@ -609,7 +823,57 @@ export const NewSnagModal: React.FC<NewSnagModalProps> = ({
                     {t.code} — {t.name}
                   </option>
                 ))}
+                {onCreateTrade && (
+                  <option value="__add__">+ Add new trade...</option>
+                )}
               </select>
+              {addingTrade && (
+                <div className="mt-2 p-2.5 rounded-md border border-[#CF641F]/50 bg-[#CF641F]/5 space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={newTradeCode}
+                      onChange={(e) => setNewTradeCode(e.target.value.toUpperCase())}
+                      placeholder="Code (e.g. SGN)"
+                      maxLength={8}
+                      className="w-24 min-h-[36px] px-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-xs font-mono uppercase"
+                    />
+                    <input
+                      type="text"
+                      value={newTradeName}
+                      onChange={(e) => setNewTradeName(e.target.value)}
+                      placeholder="Trade name"
+                      autoFocus
+                      className="flex-1 min-w-0 min-h-[36px] px-2 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-xs"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingTrade(false);
+                        setNewTradeCode('');
+                        setNewTradeName('');
+                        setDropdownError(null);
+                      }}
+                      className="min-h-[32px] px-2.5 rounded border border-neutral-300 dark:border-neutral-700 text-xs cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={dropdownBusy || !newTradeName.trim()}
+                      onClick={() => void handleAddCustomTrade()}
+                      className="min-h-[32px] px-3 rounded bg-[#CF641F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {dropdownBusy ? 'Adding…' : 'Add trade'}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {dropdownError && (
+                <p className="mt-1 text-[11px] font-medium text-[#B3261E]">{dropdownError}</p>
+              )}
             </div>
 
             <div>

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   CalendarClock,
@@ -10,6 +10,7 @@ import {
   PenTool,
   Printer,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   type Project,
@@ -92,8 +93,72 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
     'Inspected on site in accordance with approved ITP and project specifications.'
   );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sigFileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasDrawnSignature, setHasDrawnSignature] = useState(false);
+  const [signatureMode, setSignatureMode] = useState<'draw' | 'upload'>('upload');
+  const [savedSignatureUrl, setSavedSignatureUrl] = useState<string | null>(null);
+  const [signatureFeedback, setSignatureFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const signatureStorageKey = useMemo(() => {
+    const keyBase = (currentUserFullName || signerName || 'inspector')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_');
+    return `snagtrack_saved_signature_${keyBase}`;
+  }, [currentUserFullName, signerName]);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(signatureStorageKey);
+      if (stored && stored.startsWith('data:image/')) {
+        setSavedSignatureUrl(stored);
+      } else {
+        setSavedSignatureUrl(null);
+      }
+    } catch {
+      setSavedSignatureUrl(null);
+    }
+  }, [signatureStorageKey]);
+
+  const latestConsultantSignoff = useMemo(
+    () =>
+      [...signoffs]
+        .reverse()
+        .find((sg) => sg.role === 'consultant_insp' && sg.signatureImagePath),
+    [signoffs]
+  );
+
+  const effectiveInspectorSignature =
+    savedSignatureUrl || latestConsultantSignoff?.signatureImagePath || null;
+
+  const effectiveInspectorName = savedSignatureUrl
+    ? signerName.trim() || currentUserFullName || 'Consultant Inspector'
+    : latestConsultantSignoff?.signerName || signerName.trim() || currentUserFullName || 'Consultant Inspector';
+
+  const ensureInspectorSignoffRecorded = async () => {
+    if (!effectiveInspectorSignature) return false;
+    const alreadyRecorded = signoffs.some(
+      (sg) =>
+        sg.role === 'consultant_insp' &&
+        sg.signatureImagePath === effectiveInspectorSignature
+    );
+    if (!alreadyRecorded) {
+      await onSaveSignoff({
+        projectId: project.id,
+        areaName: signoffArea || projectAreas[0]?.name || 'All Project Areas',
+        stage: signoffStage,
+        role: 'consultant_insp',
+        signerName: effectiveInspectorName,
+        signatureImagePath: effectiveInspectorSignature,
+        notes: 'Auto-attached from saved inspector signature on report dispatch.',
+      });
+    }
+    return true;
+  };
 
   const buildings = useMemo(
     () => projectLocations.filter((l) => l.type === 'building'),
@@ -193,19 +258,132 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
     setHasDrawnSignature(false);
   };
 
-  const handleSaveDigitalSignoff = async () => {
+  const handleUploadSignatureFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setSignatureFeedback({
+        type: 'error',
+        text: 'Please upload a PNG, JPG, or WEBP signature image.',
+      });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setSignatureFeedback({
+        type: 'error',
+        text: 'Could not read the signature image. Please try another file.',
+      });
+    };
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => {
+        setSignatureFeedback({
+          type: 'error',
+          text: 'Unsupported or corrupted image file.',
+        });
+      };
+      img.onload = () => {
+        const MAX_W = 560;
+        const MAX_H = 180;
+        const scale = Math.min(1, MAX_W / img.width, MAX_H / img.height);
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const off = document.createElement('canvas');
+        off.width = w;
+        off.height = h;
+        const ctx = off.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        // Clean near-white paper backgrounds so scanned/photo signatures look crisp on PDFs
+        try {
+          const imgData = ctx.getImageData(0, 0, w, h);
+          const data = imgData.data;
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            if (r > 235 && g > 235 && b > 235) {
+              data[i + 3] = 0;
+            }
+          }
+          ctx.putImageData(imgData, 0, 0);
+        } catch {
+          // Keep original pixels if canvas pixel access is unavailable
+        }
+        const cleanedDataUrl = off.toDataURL('image/png');
+        try {
+          localStorage.setItem(signatureStorageKey, cleanedDataUrl);
+        } catch {
+          // Storage full; keep in session state
+        }
+        setSavedSignatureUrl(cleanedDataUrl);
+        setHasDrawnSignature(false);
+        setSignatureMode('upload');
+        setSignatureFeedback({
+          type: 'success',
+          text: 'Signature saved! You can reuse it anytime without uploading again.',
+        });
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveDrawnSignatureForReuse = () => {
     const canvas = canvasRef.current;
-    if (!canvas || !signerName.trim()) return;
-    // If user hasn't drawn manually, auto-render stylized signature on canvas
-    if (!hasDrawnSignature) {
+    if (!canvas || !hasDrawnSignature) return;
+    const dataUrl = canvas.toDataURL('image/png');
+    try {
+      localStorage.setItem(signatureStorageKey, dataUrl);
+    } catch {
+      // Storage full; keep in session state
+    }
+    setSavedSignatureUrl(dataUrl);
+    setSignatureFeedback({
+      type: 'success',
+      text: 'Drawn signature saved for reuse across future sign-offs.',
+    });
+  };
+
+  const handleDeleteSavedSignature = () => {
+    try {
+      localStorage.removeItem(signatureStorageKey);
+    } catch {
+      // Ignore storage error
+    }
+    setSavedSignatureUrl(null);
+    setSignatureFeedback({
+      type: 'success',
+      text: 'Saved signature removed.',
+    });
+  };
+
+  const handleSaveDigitalSignoff = async () => {
+    if (!signerName.trim()) return;
+    let dataUrl: string | null = null;
+
+    if (signatureMode === 'upload' && savedSignatureUrl) {
+      dataUrl = savedSignatureUrl;
+    } else if (hasDrawnSignature && canvasRef.current) {
+      dataUrl = canvasRef.current.toDataURL('image/png');
+    } else if (savedSignatureUrl) {
+      dataUrl = savedSignatureUrl;
+    } else if (canvasRef.current) {
+      // Fallback: auto-render stylized signature on canvas
+      const canvas = canvasRef.current;
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.font = 'italic 600 22px Georgia, serif';
         ctx.fillStyle = '#2B2E33';
         ctx.fillText(signerName.trim(), 24, 55);
       }
+      dataUrl = canvas.toDataURL('image/png');
     }
-    const dataUrl = canvas.toDataURL('image/png');
+
+    if (!dataUrl) return;
     await onSaveSignoff({
       projectId: project.id,
       areaName: signoffArea,
@@ -216,6 +394,13 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
       notes: signoffNotes.trim(),
     });
     clearSignatureCanvas();
+    setSignatureFeedback({
+      type: 'success',
+      text:
+        savedSignatureUrl && signatureMode === 'upload'
+          ? 'Sign-off recorded using your saved signature (kept ready for reuse).'
+          : 'Digital sign-off recorded and added to reports.',
+    });
   };
 
   // Summary by category helper for A4 Landscape Preview
@@ -265,6 +450,8 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
                     signoffs,
                     includePhotos,
                     disciplineFilter,
+                    inspectorName: effectiveInspectorName,
+                    inspectorSignatureUrl: effectiveInspectorSignature,
                   });
                 } finally {
                   setIsGeneratingPdf(false);
@@ -413,9 +600,12 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
             <button
               type="button"
               onClick={async () => {
+                const sigAttached = await ensureInspectorSignoffRecorded();
                 await onTriggerDigest('weekly_report');
                 setDispatchMessage(
-                  'Dispatched Weekly Snagging Report (Monday 08:00 GST format) to PD, RE, and Contractor PMs.'
+                  sigAttached
+                    ? `Dispatched Weekly Snagging Report (Monday 08:00 GST format) to PD, RE, and Contractor PMs with ${effectiveInspectorName}'s signature attached.`
+                    : 'Dispatched Weekly Snagging Report (Monday 08:00 GST format) to PD, RE, and Contractor PMs.'
                 );
               }}
               className="min-h-[40px] px-3.5 py-2 rounded-md bg-[#2B2E33] text-white text-xs font-semibold hover:bg-neutral-800 flex items-center gap-1.5 cursor-pointer"
@@ -427,9 +617,12 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
             <button
               type="button"
               onClick={async () => {
+                const sigAttached = await ensureInspectorSignoffRecorded();
                 await onTriggerDigest('daily_digest');
                 setDispatchMessage(
-                  'Dispatched 48-Hour Due & Overdue Daily Digest via Email & Web Push.'
+                  sigAttached
+                    ? `Dispatched 48-Hour Due & Overdue Daily Digest via Email & Web Push with ${effectiveInspectorName}'s signature attached.`
+                    : 'Dispatched 48-Hour Due & Overdue Daily Digest via Email & Web Push.'
                 );
               }}
               className="min-h-[40px] px-3.5 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
@@ -476,6 +669,8 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
                         areaName: item.areaName,
                         areaSnags: item.snags,
                         signoffs,
+                        inspectorName: effectiveInspectorName,
+                        inspectorSignatureUrl: effectiveInspectorSignature,
                       })
                     }
                     className="px-3 py-1.5 rounded bg-[#2E7D32] text-white font-bold hover:bg-green-800 transition-colors cursor-pointer whitespace-nowrap"
@@ -558,39 +753,151 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
               </div>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between text-xs mb-1">
-                <span className="font-semibold">Draw Signature Below (Touch or Mouse):</span>
-                <button
-                  type="button"
-                  onClick={clearSignatureCanvas}
-                  className="text-neutral-500 hover:text-[#B3261E] cursor-pointer"
-                >
-                  Clear Pad
-                </button>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="inline-flex rounded-md bg-neutral-100 dark:bg-[#181A1D] p-0.5 border border-neutral-200 dark:border-neutral-800">
+                  <button
+                    type="button"
+                    onClick={() => setSignatureMode('upload')}
+                    className={`px-3 py-1 rounded text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                      signatureMode === 'upload'
+                        ? 'bg-[#2B2E33] text-white'
+                        : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>Upload / Saved</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSignatureMode('draw')}
+                    className={`px-3 py-1 rounded text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                      signatureMode === 'draw'
+                        ? 'bg-[#2B2E33] text-white'
+                        : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <PenTool className="w-3 h-3" />
+                    <span>Draw Signature</span>
+                  </button>
+                </div>
+
+                {signatureMode === 'draw' ? (
+                  <div className="flex items-center gap-3">
+                    {hasDrawnSignature && (
+                      <button
+                        type="button"
+                        onClick={handleSaveDrawnSignatureForReuse}
+                        className="text-[#CF641F] font-semibold hover:underline cursor-pointer"
+                      >
+                        Save for Reuse
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={clearSignatureCanvas}
+                      className="text-neutral-500 hover:text-[#B3261E] cursor-pointer"
+                    >
+                      Clear Pad
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => sigFileInputRef.current?.click()}
+                    className="text-[#CF641F] font-semibold hover:underline cursor-pointer flex items-center gap-1"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>{savedSignatureUrl ? 'Replace Image' : 'Choose Image'}</span>
+                  </button>
+                )}
               </div>
-              <canvas
-                ref={canvasRef}
-                width={440}
-                height={100}
-                onMouseDown={startDraw}
-                onMouseMove={moveDraw}
-                onMouseUp={endDraw}
-                onMouseLeave={endDraw}
-                onTouchStart={startDraw}
-                onTouchMove={moveDraw}
-                onTouchEnd={endDraw}
-                className="w-full h-24 rounded border border-neutral-300 bg-[#F4F3F1] cursor-crosshair touch-none"
+
+              <input
+                ref={sigFileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/*"
+                onChange={handleUploadSignatureFile}
+                className="hidden"
               />
+
+              {signatureMode === 'upload' ? (
+                savedSignatureUrl ? (
+                  <div className="relative w-full h-24 rounded border border-[#CF641F]/60 bg-white flex items-center justify-center p-2">
+                    <img
+                      src={savedSignatureUrl}
+                      alt={`${signerName || 'Inspector'} saved signature`}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                    <span className="absolute left-2 bottom-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-[#2E7D32]">
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>Saved for reuse</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleDeleteSavedSignature}
+                      title="Delete saved signature"
+                      aria-label="Delete saved signature"
+                      className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/65 hover:bg-[#B3261E] text-white flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => sigFileInputRef.current?.click()}
+                    className="w-full h-24 rounded border-2 border-dashed border-neutral-300 dark:border-neutral-700 hover:border-[#CF641F] bg-[#F4F3F1] dark:bg-[#181A1D] hover:bg-[#FBEFE6]/60 dark:hover:bg-[#CF641F]/10 flex flex-col items-center justify-center gap-1.5 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors"
+                  >
+                    <Upload className="w-5 h-5 text-[#CF641F]" />
+                    <span className="text-xs font-bold text-[#2B2E33] dark:text-white">
+                      Upload Signature Image (PNG / JPG)
+                    </span>
+                    <span className="text-[11px] text-neutral-500">
+                      Upload once — automatically saved &amp; reused on future inspections
+                    </span>
+                  </button>
+                )
+              ) : (
+                <canvas
+                  ref={canvasRef}
+                  width={440}
+                  height={100}
+                  onMouseDown={startDraw}
+                  onMouseMove={moveDraw}
+                  onMouseUp={endDraw}
+                  onMouseLeave={endDraw}
+                  onTouchStart={startDraw}
+                  onTouchMove={moveDraw}
+                  onTouchEnd={endDraw}
+                  className="w-full h-24 rounded border border-neutral-300 bg-[#F4F3F1] cursor-crosshair touch-none"
+                />
+              )}
+
+              {signatureFeedback && (
+                <div
+                  className={`text-[11px] font-semibold px-2.5 py-1.5 rounded ${
+                    signatureFeedback.type === 'error'
+                      ? 'bg-[#B3261E]/10 text-[#B3261E]'
+                      : 'bg-[#2E7D32]/10 text-[#2E7D32]'
+                  }`}
+                >
+                  {signatureFeedback.text}
+                </div>
+              )}
             </div>
 
-            <button
-              type="button"
-              onClick={handleSaveDigitalSignoff}
-              className="min-h-[42px] px-4 py-2 rounded-md bg-[#CF641F] text-white text-xs font-bold hover:bg-[#b55518] cursor-pointer"
-            >
-              Record Digital Signature
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleSaveDigitalSignoff}
+                className="min-h-[42px] px-4 py-2 rounded-md bg-[#CF641F] text-white text-xs font-bold hover:bg-[#b55518] cursor-pointer"
+              >
+                {signatureMode === 'upload' && savedSignatureUrl
+                  ? 'Record Sign-Off with Saved Signature'
+                  : 'Record Digital Signature'}
+              </button>
+            </div>
           </div>
 
           {/* Right: Recorded Sign-Offs */}
@@ -779,6 +1086,67 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
             </div>
           </div>
         )}
+
+        {/* Signatures Preview (automatically attaches saved Consultant Inspector signature) */}
+        <div className="pt-2 space-y-2">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#2B2E33]">
+            Sign-Off &amp; Verification
+          </h3>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
+            {(
+              [
+                { key: 'contractor_rep', title: 'Contractor Representative' },
+                { key: 'consultant_insp', title: 'Consultant Inspector' },
+                { key: 'resident_engineer', title: 'Resident Engineer' },
+                { key: 'client_rep', title: 'Client Representative' },
+              ] as const
+            ).map((roleItem) => {
+              const matched = [...signoffs].reverse().find((s) => s.role === roleItem.key);
+              const sigUrl =
+                matched?.signatureImagePath ||
+                (roleItem.key === 'consultant_insp' ? effectiveInspectorSignature : null);
+              const name =
+                matched?.signerName ||
+                (roleItem.key === 'consultant_insp' && effectiveInspectorSignature
+                  ? effectiveInspectorName
+                  : '');
+              const signedDate = matched
+                ? formatDateGB(matched.signedAt)
+                : formatDateGB(new Date());
+              return (
+                <div
+                  key={roleItem.key}
+                  className="border border-neutral-300 rounded overflow-hidden bg-white"
+                >
+                  <div className="bg-[#2B2E33] text-white text-[10px] font-bold px-2 py-1 text-center">
+                    {roleItem.title}
+                  </div>
+                  <div className="p-2 flex flex-col justify-between min-h-[78px]">
+                    {sigUrl ? (
+                      <>
+                        <div className="h-11 flex items-center justify-center">
+                          <img
+                            src={sigUrl}
+                            alt={name}
+                            className="max-h-10 max-w-full object-contain"
+                          />
+                        </div>
+                        <div className="border-t border-neutral-200 pt-1 text-center">
+                          <div className="font-bold text-[#2B2E33] truncate">{name}</div>
+                          <div className="text-[10px] text-neutral-500">{signedDate}</div>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex-1 flex items-center justify-center text-[10px] text-neutral-400">
+                        Awaiting signature
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
 
         {/* Footer matching specification */}
         <div className="pt-3 border-t border-[#CF641F] flex items-center justify-between text-[11px] text-neutral-500">
