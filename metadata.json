@@ -1,0 +1,11 @@
+{
+  "name": "Graphite SnagTrack",
+  "description": "Offline-first construction snagging, de-snagging, and QA/QC inspection management platform for Civil and MEP projects by Graphite International LLC.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

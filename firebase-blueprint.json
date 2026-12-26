@@ -1,0 +1,268 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile document storing owner identity and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["pd", "re", "insp", "con"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Organisation": {
+      "title": "Organisation",
+      "description": "Consultant, Contractor, Subcontractor, or Client organisation record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "type": { "type": "string", "enum": ["Consultant", "Contractor", "Subcontractor", "Client"] },
+        "projectManager": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 60 },
+        "email": { "type": "string", "maxLength": 200 },
+        "officeAddress": { "type": "string", "maxLength": 300 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "type", "isDemo", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Construction snagging project record with SLA turnaround rules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "client": { "type": "string", "maxLength": 160 },
+        "mainContractorOrgId": { "type": "string", "maxLength": 128 },
+        "consultant": { "type": "string", "maxLength": 160 },
+        "contractNo": { "type": "string", "maxLength": 100 },
+        "handoverDate": { "type": "string", "maxLength": 40 },
+        "catDayA": { "type": "integer" },
+        "catDayB": { "type": "integer" },
+        "catDayC": { "type": "integer" },
+        "weeklyReportEnabled": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Active", "Closed"] },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "status", "isDemo", "createdAt", "updatedAt"]
+    },
+    "LocationNode": {
+      "title": "LocationNode",
+      "description": "Project hierarchy node (building, level, area, or grid) without inline base64 blobs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["building", "level", "area", "grid"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "sortOrder": { "type": "integer" },
+        "floorPlanUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "projectId", "type", "name", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "TradeItem": {
+      "title": "TradeItem",
+      "description": "Civil or MEP trade code item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "discipline": { "type": "string", "enum": ["civil", "mep"] },
+        "code": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "discipline", "code", "name", "createdAt", "updatedAt"]
+    },
+    "SnagRecord": {
+      "title": "SnagRecord",
+      "description": "Construction QA/QC snag record with lifecycle state and void protection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "no": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "discipline": { "type": "string", "enum": ["civil", "mep"] },
+        "source": { "type": "string", "enum": ["consultant", "contractor"] },
+        "buildingId": { "type": "string", "maxLength": 128 },
+        "levelId": { "type": "string", "maxLength": 128 },
+        "area": { "type": "string", "maxLength": 160 },
+        "grid": { "type": "string", "maxLength": 80 },
+        "tradeCode": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["A", "B", "C"] },
+        "targetDate": { "type": "string", "maxLength": 40 },
+        "actionByOrgId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["open", "rectified", "closed", "rejected"] },
+        "actionTaken": { "type": "string", "maxLength": 2000 },
+        "rejectionRemark": { "type": "string", "maxLength": 1000 },
+        "verificationRemark": { "type": "string", "maxLength": 1000 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdRole": { "type": "string", "maxLength": 40 },
+        "verifiedByName": { "type": "string", "maxLength": 120 },
+        "voided": { "type": "boolean" },
+        "voidReason": { "type": "string", "maxLength": 500 },
+        "clientUuid": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "projectId", "no", "discipline", "source", "description", "category", "status", "voided", "isDemo", "createdAt", "updatedAt"]
+    },
+    "SnagEvent": {
+      "title": "SnagEvent",
+      "description": "Immutable append-only lifecycle audit log entry for a snag.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "snagId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fromStatus": { "type": "string", "maxLength": 40 },
+        "toStatus": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "maxLength": 40 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "snagId", "action", "createdAt"]
+    },
+    "ExtensionRequest": {
+      "title": "ExtensionRequest",
+      "description": "Target date extension request for a snag.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "snagId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requestedByName": { "type": "string", "maxLength": 120 },
+        "newDate": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined"] },
+        "decidedByName": { "type": "string", "maxLength": 120 },
+        "decisionNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "snagId", "newDate", "status", "createdAt", "updatedAt"]
+    },
+    "SignoffRecord": {
+      "title": "SignoffRecord",
+      "description": "Digital sign-off record for joint snagging or de-snagging stage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "locationId": { "type": "string", "maxLength": 128 },
+        "areaName": { "type": "string", "maxLength": 160 },
+        "stage": { "type": "string", "enum": ["joint_snagging", "de_snagging"] },
+        "role": { "type": "string", "enum": ["contractor_rep", "consultant_insp", "resident_engineer", "client_rep"] },
+        "signerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "projectId", "stage", "role", "signerName", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "User notification record linked to snag updates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 1000 },
+        "snagId": { "type": "string", "maxLength": 128 },
+        "snagNo": { "type": "string", "maxLength": 40 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "read", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile document keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/organisations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organisation" },
+      "description": "Organisations owned by the authenticated user workspace."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Construction snagging projects owned by the authenticated user workspace."
+    },
+    "/users/{userId}/locations/{locationId}": {
+      "schema": { "$ref": "#/entities/LocationNode" },
+      "description": "Project hierarchy locations owned by the authenticated user workspace."
+    },
+    "/users/{userId}/trades/{tradeId}": {
+      "schema": { "$ref": "#/entities/TradeItem" },
+      "description": "Civil and MEP trades owned by the authenticated user workspace."
+    },
+    "/users/{userId}/snags/{snagId}": {
+      "schema": { "$ref": "#/entities/SnagRecord" },
+      "description": "Snagging records owned by the authenticated user workspace."
+    },
+    "/users/{userId}/snagEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/SnagEvent" },
+      "description": "Append-only audit trail events for snags."
+    },
+    "/users/{userId}/extensionRequests/{extId}": {
+      "schema": { "$ref": "#/entities/ExtensionRequest" },
+      "description": "Extension requests for snag target dates."
+    },
+    "/users/{userId}/signoffs/{signoffId}": {
+      "schema": { "$ref": "#/entities/SignoffRecord" },
+      "description": "Joint snagging and de-snagging sign-off records."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Notifications scoped to the authenticated user workspace."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "enabled": { "type": "boolean" }
+        },
+        "required": ["enabled"]
+      },
+      "description": "Server-managed admin registry (read-only for owner)."
+    },
+    "/test/connection": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean" }
+        }
+      },
+      "description": "Lightweight connection probe document for startup health check."
+    }
+  }
+}

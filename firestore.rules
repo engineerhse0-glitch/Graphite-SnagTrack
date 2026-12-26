@@ -1,0 +1,488 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Reusable Hardened Helpers (Phase 3)
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalInt(data, field) {
+      return !(field in data) || (data[field] is int);
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'engineerhse0@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints (Phase 4 — Called on both create & update)
+    // ------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 200
+        && data.role is string && data.role in ['pd', 're', 'insp', 'con']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrganisation(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'type', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'type', 'projectManager', 'phone', 'email', 'officeAddress', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.type is string && data.type in ['Consultant', 'Contractor', 'Subcontractor', 'Client']
+        && isOptionalString(data, 'projectManager', 120)
+        && isOptionalString(data, 'phone', 60)
+        && isOptionalString(data, 'email', 200)
+        && isOptionalString(data, 'officeAddress', 300)
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'status', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'client', 'mainContractorOrgId', 'consultant', 'contractNo', 'handoverDate', 'catDayA', 'catDayB', 'catDayC', 'weeklyReportEnabled', 'status', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && isOptionalString(data, 'client', 160)
+        && isOptionalString(data, 'mainContractorOrgId', 128)
+        && isOptionalString(data, 'consultant', 160)
+        && isOptionalString(data, 'contractNo', 100)
+        && isOptionalString(data, 'handoverDate', 40)
+        && isOptionalInt(data, 'catDayA')
+        && isOptionalInt(data, 'catDayB')
+        && isOptionalInt(data, 'catDayC')
+        && (!('weeklyReportEnabled' in data) || data.weeklyReportEnabled is bool)
+        && data.status is string && data.status in ['Active', 'Closed']
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLocation(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'projectId', 'type', 'name', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'projectId', 'parentId', 'type', 'name', 'sortOrder', 'floorPlanUrl', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.projectId is string && isValidId(data.projectId)
+        && isOptionalString(data, 'parentId', 128)
+        && data.type is string && data.type in ['building', 'level', 'area', 'grid']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.sortOrder is int
+        && isOptionalString(data, 'floorPlanUrl', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrade(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'discipline', 'code', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'projectId', 'discipline', 'code', 'name', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && isOptionalString(data, 'projectId', 128)
+        && data.discipline is string && data.discipline in ['civil', 'mep']
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 20
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSnag(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'projectId', 'no', 'discipline', 'source', 'description', 'category', 'status', 'voided', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'projectId', 'no', 'discipline', 'source', 'buildingId', 'levelId', 'area', 'grid', 'tradeCode', 'description', 'category', 'targetDate', 'actionByOrgId', 'status', 'actionTaken', 'rejectionRemark', 'verificationRemark', 'createdByName', 'createdRole', 'verifiedByName', 'voided', 'voidReason', 'clientUuid', 'deviceId', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.projectId is string && isValidId(data.projectId)
+        && data.no is string && data.no.size() >= 1 && data.no.size() <= 40
+        && data.discipline is string && data.discipline in ['civil', 'mep']
+        && data.source is string && data.source in ['consultant', 'contractor']
+        && isOptionalString(data, 'buildingId', 128)
+        && isOptionalString(data, 'levelId', 128)
+        && isOptionalString(data, 'area', 160)
+        && isOptionalString(data, 'grid', 80)
+        && isOptionalString(data, 'tradeCode', 40)
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 2000
+        && data.category is string && data.category in ['A', 'B', 'C']
+        && isOptionalString(data, 'targetDate', 40)
+        && isOptionalString(data, 'actionByOrgId', 128)
+        && data.status is string && data.status in ['open', 'rectified', 'closed', 'rejected']
+        && isOptionalString(data, 'actionTaken', 2000)
+        && isOptionalString(data, 'rejectionRemark', 1000)
+        && isOptionalString(data, 'verificationRemark', 1000)
+        && isOptionalString(data, 'createdByName', 120)
+        && isOptionalString(data, 'createdRole', 40)
+        && isOptionalString(data, 'verifiedByName', 120)
+        && data.voided is bool
+        && isOptionalString(data, 'voidReason', 500)
+        && isOptionalString(data, 'clientUuid', 128)
+        && isOptionalString(data, 'deviceId', 128)
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSnagEvent(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'snagId', 'action', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'snagId', 'action', 'fromStatus', 'toStatus', 'note', 'userName', 'role', 'deviceId', 'createdAt'])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.snagId is string && isValidId(data.snagId)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && isOptionalString(data, 'fromStatus', 40)
+        && isOptionalString(data, 'toStatus', 40)
+        && isOptionalString(data, 'note', 1000)
+        && isOptionalString(data, 'userName', 120)
+        && isOptionalString(data, 'role', 40)
+        && isOptionalString(data, 'deviceId', 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidExtensionRequest(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'snagId', 'newDate', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'snagId', 'requestedByName', 'newDate', 'reason', 'status', 'decidedByName', 'decisionNote', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.snagId is string && isValidId(data.snagId)
+        && isOptionalString(data, 'requestedByName', 120)
+        && data.newDate is string && data.newDate.size() >= 1 && data.newDate.size() <= 40
+        && isOptionalString(data, 'reason', 1000)
+        && data.status is string && data.status in ['pending', 'approved', 'declined']
+        && isOptionalString(data, 'decidedByName', 120)
+        && isOptionalString(data, 'decisionNote', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSignoff(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'projectId', 'stage', 'role', 'signerName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'projectId', 'locationId', 'areaName', 'stage', 'role', 'signerName', 'notes', 'createdAt'])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.projectId is string && isValidId(data.projectId)
+        && isOptionalString(data, 'locationId', 128)
+        && isOptionalString(data, 'areaName', 160)
+        && data.stage is string && data.stage in ['joint_snagging', 'de_snagging']
+        && data.role is string && data.role in ['contractor_rep', 'consultant_insp', 'resident_engineer', 'client_rep']
+        && data.signerName is string && data.signerName.size() >= 1 && data.signerName.size() <= 120
+        && isOptionalString(data, 'notes', 1000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'read', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'projectId', 'type', 'title', 'body', 'snagId', 'snagNo', 'read', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && isOptionalString(data, 'projectId', 128)
+        && isOptionalString(data, 'type', 60)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && isOptionalString(data, 'body', 1000)
+        && isOptionalString(data, 'snagId', 128)
+        && isOptionalString(data, 'snagNo', 40)
+        && data.read is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Test Connection Probe (startup health check)
+    // ------------------------------------------------------------------
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Admin Registry (read own only; client write forbidden)
+    // ------------------------------------------------------------------
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list, create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Private User Profile & Subcollections (Owner-Isolated + Admin)
+    // ------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (incoming().role == 'insp' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      // Organisations
+      match /organisations/{orgId} {
+        allow get: if isValidId(userId) && isValidId(orgId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId) && isValidId(orgId)
+          && isValidOrganisation(incoming(), userId, orgId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(orgId)
+          && isValidOrganisation(incoming(), userId, orgId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'projectManager', 'phone', 'email', 'officeAddress', 'updatedAt']))
+          );
+        allow delete: if isValidId(userId) && isValidId(orgId) && (isVerifiedOwner(userId) || isAdmin());
+      }
+
+      // Projects
+      match /projects/{projectId} {
+        allow get: if isValidId(userId) && isValidId(projectId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId) && isValidId(projectId)
+          && isValidProject(incoming(), userId, projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(projectId)
+          && isValidProject(incoming(), userId, projectId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'client', 'mainContractorOrgId', 'consultant', 'contractNo', 'handoverDate', 'catDayA', 'catDayB', 'catDayC', 'weeklyReportEnabled', 'status', 'updatedAt']))
+          );
+        allow delete: if false;
+      }
+
+      // Locations
+      match /locations/{locationId} {
+        allow get: if isValidId(userId) && isValidId(locationId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId) && isValidId(locationId)
+          && isValidLocation(incoming(), userId, locationId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(locationId)
+          && isValidLocation(incoming(), userId, locationId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().projectId == existing().projectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'parentId', 'type', 'sortOrder', 'floorPlanUrl', 'updatedAt']))
+          );
+        allow delete: if isValidId(userId) && isValidId(locationId) && (isVerifiedOwner(userId) || isAdmin());
+      }
+
+      // Trades
+      match /trades/{tradeId} {
+        allow get: if isValidId(userId) && isValidId(tradeId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId) && isValidId(tradeId)
+          && isValidTrade(incoming(), userId, tradeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(tradeId)
+          && isValidTrade(incoming(), userId, tradeId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['discipline', 'code', 'name', 'projectId', 'updatedAt']))
+          );
+        allow delete: if isValidId(userId) && isValidId(tradeId) && (isVerifiedOwner(userId) || isAdmin());
+      }
+
+      // Snags (No hard deletes; voided flag & terminal status protection)
+      match /snags/{snagId} {
+        allow get: if isValidId(userId) && isValidId(snagId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId) && isValidId(snagId)
+          && isValidSnag(incoming(), userId, snagId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(snagId)
+          && isValidSnag(incoming(), userId, snagId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().projectId == existing().projectId
+          && incoming().no == existing().no
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(userId)
+              && !existing().voided
+              && (
+                // Action: Transition lifecycle state
+                (existing().status != 'closed'
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'actionTaken', 'rejectionRemark', 'verificationRemark', 'verifiedByName', 'updatedAt'])) ||
+                // Action: Edit details / SLA date
+                (existing().status != 'closed'
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'category', 'targetDate', 'actionByOrgId', 'area', 'grid', 'tradeCode', 'updatedAt'])) ||
+                // Action: Void duplicate/invalid snag
+                (incoming().voided == true
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['voided', 'voidReason', 'updatedAt']))
+              )
+            )
+          );
+        allow delete: if false;
+      }
+
+      // SnagEvents (Append-only immutable audit trail)
+      match /snagEvents/{eventId} {
+        allow get: if isValidId(userId) && isValidId(eventId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId) && isValidId(eventId)
+          && isValidSnagEvent(incoming(), userId, eventId)
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+        allow update, delete: if false;
+      }
+
+      // Extension Requests
+      match /extensionRequests/{extId} {
+        allow get: if isValidId(userId) && isValidId(extId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId) && isValidId(extId)
+          && isValidExtensionRequest(incoming(), userId, extId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(extId)
+          && isValidExtensionRequest(incoming(), userId, extId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().snagId == existing().snagId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isOwner(userId)
+              && existing().status == 'pending'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'decidedByName', 'decisionNote', 'updatedAt']))
+          );
+        allow delete: if false;
+      }
+
+      // Sign-offs (Immutable after signing)
+      match /signoffs/{signoffId} {
+        allow get: if isValidId(userId) && isValidId(signoffId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId) && isValidId(signoffId)
+          && isValidSignoff(incoming(), userId, signoffId)
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+        allow update, delete: if false;
+      }
+
+      // Notifications
+      match /notifications/{notifId} {
+        allow get: if isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId) && isValidId(notifId)
+          && isValidNotification(incoming(), userId, notifId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(notifId)
+          && isValidNotification(incoming(), userId, notifId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']))
+          );
+        allow delete: if isValidId(userId) && isValidId(notifId) && (isVerifiedOwner(userId) || isAdmin());
+      }
+    }
+  }
+}

@@ -1,0 +1,1133 @@
+import React, { useState, useMemo } from 'react';
+import {
+  Camera,
+  CheckCircle2,
+  XCircle,
+  Plus,
+  Upload,
+  Trash2,
+  Send,
+  MessageSquare,
+} from 'lucide-react';
+import type {
+  Project,
+  LocationNode,
+  TradeItem,
+  Organisation,
+  SnagRecord,
+  SnagPhoto,
+  DisciplineType,
+  SnagCategory,
+  RoleType,
+} from '../types.ts';
+import { compressAndStampPhoto, consumeOfflineSnagNumber, getDeviceId } from '../lib/dexieDb.ts';
+
+export interface MultiSnagDraftRow {
+  id: string;
+  discipline: DisciplineType;
+  area: string;
+  grid: string;
+  tradeCode: string;
+  category: SnagCategory;
+  comments: string;
+  photos: { storagePath: string; thumbPath: string; takenAt: string }[];
+  savedSnagNo?: string;
+}
+
+interface InspectionChecklistModuleProps {
+  project: Project;
+  locations: LocationNode[];
+  trades: TradeItem[];
+  organisations: Organisation[];
+  snags: SnagRecord[];
+  photos: SnagPhoto[];
+  userRole: RoleType;
+  userOrganisationId: string | null;
+  onCreateSnag: (payload: any) => Promise<void>;
+  onTransitionStatus: (params: {
+    snagId: string;
+    toStatus: 'open' | 'rectified' | 'closed' | 'rejected';
+    note?: string;
+    actionTaken?: string;
+    afterPhotos?: { storagePath: string; thumbPath: string; takenAt: string }[];
+  }) => Promise<void>;
+  onSelectSnag: (snagId: string) => void;
+}
+
+export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps> = ({
+  project,
+  locations,
+  trades,
+  organisations,
+  snags,
+  photos,
+  userRole,
+  userOrganisationId,
+  onCreateSnag,
+  onTransitionStatus,
+  onSelectSnag,
+}) => {
+  const [discipline, setDiscipline] = useState<DisciplineType>('civil');
+  const [viewMode, setViewMode] = useState<'multi_entry' | 'live_snags'>(
+    userRole === 'con' ? 'live_snags' : 'multi_entry'
+  );
+
+  const buildings = useMemo(
+    () => locations.filter((l) => l.projectId === project.id && l.type === 'building'),
+    [locations, project.id]
+  );
+  const [buildingId, setBuildingId] = useState<string>(buildings[0]?.id || '');
+
+  const levels = useMemo(
+    () =>
+      locations.filter(
+        (l) =>
+          l.projectId === project.id &&
+          l.type === 'level' &&
+          (!buildingId || l.parentId === buildingId)
+      ),
+    [locations, project.id, buildingId]
+  );
+  const projectAreas = useMemo(
+    () => locations.filter((l) => l.projectId === project.id && l.type === 'area'),
+    [locations, project.id]
+  );
+
+  const [levelId, setLevelId] = useState<string>(levels[0]?.id || '');
+  const [defaultArea, setDefaultArea] = useState<string>(
+    projectAreas[0]?.name || 'Science Laboratory G-04'
+  );
+
+  const contractorOrgs = useMemo(
+    () => organisations.filter((o) => o.type === 'Contractor' || o.type === 'Subcontractor'),
+    [organisations]
+  );
+  const [actionByOrgId, setActionByOrgId] = useState<string>(
+    project.mainContractorOrgId || contractorOrgs[0]?.id || ''
+  );
+
+  // Initial Multi-Item Snag Draft Rows reading locations strictly from the active project's own scope
+  const [draftRows, setDraftRows] = useState<MultiSnagDraftRow[]>(() => [
+    {
+      id: 'row-1',
+      discipline: 'civil',
+      area: projectAreas[0]?.name || 'Science Laboratory G-04',
+      grid: 'C-04',
+      tradeCode: 'CON',
+      category: 'A',
+      comments: '',
+      photos: [],
+    },
+    {
+      id: 'row-2',
+      discipline: 'civil',
+      area: projectAreas[1]?.name || projectAreas[0]?.name || 'Main Reception & Administration',
+      grid: 'D-05',
+      tradeCode: 'FLR',
+      category: 'B',
+      comments: '',
+      photos: [],
+    },
+    {
+      id: 'row-3',
+      discipline: 'civil',
+      area: projectAreas[2]?.name || projectAreas[0]?.name || 'Classroom Wing 1A',
+      grid: 'B-02',
+      tradeCode: 'WPF',
+      category: 'C',
+      comments: '',
+      photos: [],
+    },
+  ]);
+
+  const [submittingBatch, setSubmittingBatch] = useState<boolean>(false);
+  const [savingRowId, setSavingRowId] = useState<string | null>(null);
+  const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+
+  // Per-snag inline contractor rectification & inspector comment state for live snags
+  const [rectifyNotes, setRectifyNotes] = useState<Record<string, string>>({});
+  const [rectifyPhotos, setRectifyPhotos] = useState<
+    Record<string, { storagePath: string; thumbPath: string; takenAt: string }[]>
+  >({});
+  const [inspectorComments, setInspectorComments] = useState<Record<string, string>>({});
+  const [busySnagId, setBusySnagId] = useState<string | null>(null);
+
+  const disciplineTrades = useMemo(
+    () => trades.filter((t) => t.discipline === discipline),
+    [trades, discipline]
+  );
+
+  const activeLiveSnags = useMemo(
+    () =>
+      snags.filter(
+        (s) =>
+          !s.voided &&
+          s.discipline === discipline &&
+          (userRole !== 'con' || !userOrganisationId || s.actionByOrgId === userOrganisationId)
+      ),
+    [snags, discipline, userRole, userOrganisationId]
+  );
+
+  const photosBySnagId = useMemo(() => {
+    const map = new Map<string, { before: SnagPhoto[]; after: SnagPhoto[] }>();
+    for (const p of photos) {
+      if (!map.has(p.snagId)) {
+        map.set(p.snagId, { before: [], after: [] });
+      }
+      const group = map.get(p.snagId)!;
+      if (p.stage === 'before') group.before.push(p);
+      else group.after.push(p);
+    }
+    return map;
+  }, [photos]);
+
+  const computeTargetDate = (cat: SnagCategory) => {
+    const days = project.catDays?.[cat] || (cat === 'A' ? 3 : cat === 'B' ? 7 : 14);
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return d.toISOString().split('T')[0];
+  };
+
+  const handleUpdateRow = (
+    id: string,
+    field: keyof MultiSnagDraftRow,
+    value: any
+  ) => {
+    setDraftRows((prev) =>
+      prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
+    );
+  };
+
+  const handleAddEmptyRow = () => {
+    const defaultTrade = disciplineTrades[0]?.code || (discipline === 'civil' ? 'CON' : 'HVC');
+    setDraftRows((prev) => [
+      ...prev,
+      {
+        id: `row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        discipline,
+        area: defaultArea || 'Inspection Area',
+        grid: '',
+        tradeCode: defaultTrade,
+        category: 'B',
+        comments: '',
+        photos: [],
+      },
+    ]);
+  };
+
+  const handleRemoveRow = (id: string) => {
+    if (draftRows.length <= 1) return;
+    setDraftRows((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const handleAttachDraftPhoto = async (
+    rowId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    const row = draftRows.find((r) => r.id === rowId);
+    if (!row) return;
+
+    const newPhotos: { storagePath: string; thumbPath: string; takenAt: string }[] = [];
+    for (const file of files) {
+      const stamped = await compressAndStampPhoto(file, {
+        snagNo: `${discipline === 'civil' ? 'C' : 'M'}-NEW`,
+        locationLabel: row.area || defaultArea || 'Site Walk',
+        stage: 'BEFORE',
+      });
+      newPhotos.push({
+        storagePath: stamped,
+        thumbPath: stamped,
+        takenAt: new Date().toISOString(),
+      });
+    }
+
+    setDraftRows((prev) =>
+      prev.map((r) =>
+        r.id === rowId
+          ? { ...r, photos: [...r.photos, ...newPhotos].slice(0, 6) }
+          : r
+      )
+    );
+    e.target.value = '';
+  };
+
+  const handleRemoveDraftPhoto = (rowId: string, photoIdx: number) => {
+    setDraftRows((prev) =>
+      prev.map((r) =>
+        r.id === rowId
+          ? { ...r, photos: r.photos.filter((_, idx) => idx !== photoIdx) }
+          : r
+      )
+    );
+  };
+
+  // Save a single Snag row
+  const handleSaveSingleRow = async (row: MultiSnagDraftRow) => {
+    if (!row.comments.trim()) {
+      setBannerMsg('Please enter Snag Comments / Defect Description before saving.');
+      return;
+    }
+    setSavingRowId(row.id);
+    setBannerMsg(null);
+    try {
+      const { snagNo } = await consumeOfflineSnagNumber(project.id, discipline, snags);
+      await onCreateSnag({
+        projectId: project.id,
+        no: snagNo,
+        discipline,
+        buildingId: buildingId || null,
+        levelId: levelId || null,
+        area: row.area.trim() || defaultArea.trim() || 'General Area',
+        grid: row.grid.trim() || '',
+        tradeCode: row.tradeCode,
+        description: row.comments.trim(),
+        category: row.category,
+        targetDate: computeTargetDate(row.category),
+        actionByOrgId: actionByOrgId || project.mainContractorOrgId,
+        beforePhotos: row.photos,
+        pinX: null,
+        pinY: null,
+        clientUuid: `multi-${row.id}-${Date.now()}`,
+        deviceId: getDeviceId(),
+      });
+
+      setDraftRows((prev) =>
+        prev.map((r) => (r.id === row.id ? { ...r, savedSnagNo: snagNo } : r))
+      );
+      setBannerMsg(
+        `Snag ${snagNo} (Cat ${row.category}) saved with ${row.photos.length} picture(s) and sent to Contractor Portal.`
+      );
+    } finally {
+      setSavingRowId(null);
+    }
+  };
+
+  // Save all filled rows in one click
+  const handleSaveAllRows = async () => {
+    const filledRows = draftRows.filter((r) => r.comments.trim() && !r.savedSnagNo);
+    if (filledRows.length === 0) {
+      setBannerMsg('Please write Snag Comments / Description in at least one row to save.');
+      return;
+    }
+
+    setSubmittingBatch(true);
+    setBannerMsg(null);
+    try {
+      let savedCount = 0;
+      const tempSnags = [...snags];
+      for (const row of filledRows) {
+        const { snagNo } = await consumeOfflineSnagNumber(project.id, discipline, tempSnags);
+        await onCreateSnag({
+          projectId: project.id,
+          no: snagNo,
+          discipline,
+          buildingId: buildingId || null,
+          levelId: levelId || null,
+          area: row.area.trim() || defaultArea.trim() || 'General Area',
+          grid: row.grid.trim() || '',
+          tradeCode: row.tradeCode,
+          description: row.comments.trim(),
+          category: row.category,
+          targetDate: computeTargetDate(row.category),
+          actionByOrgId: actionByOrgId || project.mainContractorOrgId,
+          beforePhotos: row.photos,
+          pinX: null,
+          pinY: null,
+          clientUuid: `multi-batch-${row.id}-${Date.now()}`,
+          deviceId: getDeviceId(),
+        });
+
+        tempSnags.push({
+          ...snags[0],
+          id: `temp-${savedCount}`,
+          projectId: project.id,
+          discipline,
+          no: snagNo,
+        } as SnagRecord);
+
+        setDraftRows((prev) =>
+          prev.map((r) => (r.id === row.id ? { ...r, savedSnagNo: snagNo } : r))
+        );
+        savedCount++;
+      }
+      setBannerMsg(
+        `Successfully saved ${savedCount} Snag Item(s) with pictures and sent to Contractor Portal.`
+      );
+      setViewMode('live_snags');
+    } finally {
+      setSubmittingBatch(false);
+    }
+  };
+
+  // Contractor attaches Close-Out After Photo inline on a Live Snag row
+  const handleAttachLiveAfterPhoto = async (
+    snag: SnagRecord,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    const uploaded: { storagePath: string; thumbPath: string; takenAt: string }[] = [];
+    for (const file of files) {
+      const stamped = await compressAndStampPhoto(file, {
+        snagNo: snag.no,
+        locationLabel: snag.area,
+        stage: 'AFTER',
+      });
+      uploaded.push({
+        storagePath: stamped,
+        thumbPath: stamped,
+        takenAt: new Date().toISOString(),
+      });
+    }
+
+    setRectifyPhotos((prev) => ({
+      ...prev,
+      [snag.id]: [...(prev[snag.id] || []), ...uploaded].slice(0, 6),
+    }));
+    e.target.value = '';
+  };
+
+  const handleContractorSubmitInline = async (snag: SnagRecord) => {
+    const note = (rectifyNotes[snag.id] ?? snag.actionTaken ?? '').trim();
+    const pendingAfter = rectifyPhotos[snag.id] || [];
+    const existingAfter = photosBySnagId.get(snag.id)?.after || [];
+
+    if (!note) {
+      setBannerMsg(`Please enter Contractor Rectification Comments for ${snag.no}.`);
+      return;
+    }
+    if (pendingAfter.length === 0 && existingAfter.length === 0) {
+      setBannerMsg(`Please upload or take a Close-Out (After) Picture for ${snag.no}.`);
+      return;
+    }
+
+    setBusySnagId(snag.id);
+    setBannerMsg(null);
+    try {
+      await onTransitionStatus({
+        snagId: snag.id,
+        toStatus: 'rectified',
+        actionTaken: note,
+        afterPhotos: pendingAfter,
+      });
+      setBannerMsg(
+        `Rectification & Close-Out Picture submitted for ${snag.no}. Sent to Consultant Inspector for acceptance.`
+      );
+    } finally {
+      setBusySnagId(null);
+    }
+  };
+
+  const handleInspectorDecisionInline = async (
+    snag: SnagRecord,
+    decision: 'closed' | 'rejected'
+  ) => {
+    const comment = (inspectorComments[snag.id] || '').trim();
+    if (decision === 'rejected' && !comment) {
+      setBannerMsg(`Please enter an Inspector Comment explaining why ${snag.no} is rejected.`);
+      return;
+    }
+    setBusySnagId(snag.id);
+    setBannerMsg(null);
+    try {
+      await onTransitionStatus({
+        snagId: snag.id,
+        toStatus: decision,
+        note:
+          comment ||
+          (decision === 'closed'
+            ? 'Verified & Accepted by Consultant Inspector'
+            : 'Rectification rejected on site'),
+      });
+      setBannerMsg(
+        decision === 'closed'
+          ? `Snag ${snag.no} Accepted & Closed (De-Snagging Complete).`
+          : `Snag ${snag.no} Rejected & Returned to Contractor.`
+      );
+    } finally {
+      setBusySnagId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Top Header & Controls Card (Graphite Brand Colors: #2B2E33 & #CF641F) */}
+      <div className="bg-white dark:bg-[#23262B] rounded-lg border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 shadow-xs space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-[#2B2E33] dark:text-white">
+              Snag form
+            </h1>
+          </div>
+
+          {/* Mode & Discipline Switchers */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-md bg-neutral-100 dark:bg-[#181A1D] p-1 border border-neutral-200 dark:border-neutral-800">
+              {userRole !== 'con' && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('multi_entry')}
+                  className={`px-3.5 py-1.5 rounded text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    viewMode === 'multi_entry'
+                      ? 'bg-[#CF641F] text-white'
+                      : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
+                  }`}
+                >
+                  Add snags ({draftRows.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewMode('live_snags')}
+                className={`px-3.5 py-1.5 rounded text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === 'live_snags'
+                    ? 'bg-[#CF641F] text-white'
+                    : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
+                }`}
+              >
+                Saved snags ({activeLiveSnags.length})
+              </button>
+            </div>
+
+            <div className="inline-flex rounded-md bg-neutral-100 dark:bg-[#181A1D] p-1 border border-neutral-200 dark:border-neutral-800">
+              <button
+                type="button"
+                onClick={() => setDiscipline('civil')}
+                className={`px-3 py-1.5 rounded text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  discipline === 'civil'
+                    ? 'bg-[#2B2E33] dark:bg-white text-white dark:text-[#2B2E33]'
+                    : 'text-neutral-600 dark:text-neutral-400'
+                }`}
+              >
+                Civil
+              </button>
+              <button
+                type="button"
+                onClick={() => setDiscipline('mep')}
+                className={`px-3 py-1.5 rounded text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  discipline === 'mep'
+                    ? 'bg-[#2B2E33] dark:bg-white text-white dark:text-[#2B2E33]'
+                    : 'text-neutral-600 dark:text-neutral-400'
+                }`}
+              >
+                MEP
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Project Location & Contractor Header Bar */}
+        {viewMode === 'multi_entry' && userRole !== 'con' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-3 border-t border-neutral-200 dark:border-neutral-800">
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-500 uppercase mb-1">
+                Building / Tower
+              </label>
+              <select
+                value={buildingId}
+                onChange={(e) => setBuildingId(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-neutral-900 dark:text-neutral-100"
+              >
+                {buildings.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-500 uppercase mb-1">
+                Level / Floor
+              </label>
+              <select
+                value={levelId}
+                onChange={(e) => setLevelId(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-neutral-900 dark:text-neutral-100"
+              >
+                {levels.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-500 uppercase mb-1">
+                Default Area / Room
+              </label>
+              <input
+                type="text"
+                value={defaultArea}
+                onChange={(e) => setDefaultArea(e.target.value)}
+                placeholder="e.g. Lift Lobby / Apt 104"
+                className="w-full px-3 py-2 text-xs rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-neutral-900 dark:text-neutral-100"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-500 uppercase mb-1">
+                Action By Contractor
+              </label>
+              <select
+                value={actionByOrgId}
+                onChange={(e) => setActionByOrgId(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#181A1D] text-neutral-900 dark:text-neutral-100"
+              >
+                {contractorOrgs.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-end gap-2">
+              <button
+                type="button"
+                onClick={handleAddEmptyRow}
+                className="flex-1 py-2 px-3 rounded bg-[#2B2E33] hover:bg-neutral-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 text-[#CF641F]" />
+                <span>Add Row</span>
+              </button>
+              <button
+                type="button"
+                disabled={submittingBatch}
+                onClick={handleSaveAllRows}
+                className="flex-1 py-2 px-3 rounded bg-[#CF641F] hover:bg-[#b55518] disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{submittingBatch ? 'Saving...' : 'Save All Snags'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {bannerMsg && (
+          <div className="p-3 rounded bg-[#FBEFE6] dark:bg-[#CF641F]/20 border border-[#CF641F] text-xs font-semibold text-[#2B2E33] dark:text-white flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#CF641F] shrink-0" />
+              <span>{bannerMsg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBannerMsg(null)}
+              className="text-[11px] underline ml-4 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* MODE 1: MULTI-ITEM SNAG ENTRY LIST (Category + Inspector Comments + Upload/Take Picture) */}
+      {viewMode === 'multi_entry' && userRole !== 'con' && (
+        <div className="space-y-4">
+          {draftRows.map((row, idx) => (
+            <div
+              key={row.id}
+              className="rounded-lg bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 shadow-xs space-y-4"
+            >
+              {/* Top Row: Item Number + Area/Location + Trade + Category Selector (Cat A / B / C) */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-neutral-100 dark:border-neutral-800">
+                <div className="flex flex-wrap items-center gap-3 flex-1">
+                  <div className="w-8 h-8 rounded bg-[#2B2E33] text-white flex items-center justify-center text-xs font-mono font-bold shrink-0">
+                    {idx + 1}
+                  </div>
+
+                  {/* Location / Area Input */}
+                  <div className="flex-1 min-w-[180px]">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-0.5">
+                      Location / Room / Area
+                    </label>
+                    <input
+                      type="text"
+                      value={row.area}
+                      onChange={(e) => handleUpdateRow(row.id, 'area', e.target.value)}
+                      placeholder="e.g. Lift Lobby / Column C4 / Apt 104"
+                      className="w-full px-3 py-1.5 text-xs font-semibold rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#181A1D] text-neutral-900 dark:text-white"
+                    />
+                  </div>
+
+                  {/* Grid Ref */}
+                  <div className="w-24">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-0.5">
+                      Grid
+                    </label>
+                    <input
+                      type="text"
+                      value={row.grid}
+                      onChange={(e) => handleUpdateRow(row.id, 'grid', e.target.value)}
+                      placeholder="C-04"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#181A1D] text-neutral-900 dark:text-white"
+                    />
+                  </div>
+
+                  {/* Trade Selector */}
+                  <div className="min-w-[170px]">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-0.5">
+                      Trade Code
+                    </label>
+                    <select
+                      value={row.tradeCode}
+                      onChange={(e) => handleUpdateRow(row.id, 'tradeCode', e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs font-semibold rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#181A1D] text-neutral-900 dark:text-white"
+                    >
+                      {disciplineTrades.map((t) => (
+                        <option key={t.code} value={t.code}>
+                          {t.code} — {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Category Selector (Cat A / Cat B / Cat C) + Delete Row */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-0.5">
+                      Snag Category
+                    </label>
+                    <div className="inline-flex rounded border border-neutral-300 dark:border-neutral-700 overflow-hidden">
+                      {(['A', 'B', 'C'] as SnagCategory[]).map((cat) => {
+                        const active = row.category === cat;
+                        const activeBg =
+                          cat === 'A'
+                            ? 'bg-[#B3261E] text-white'
+                            : cat === 'B'
+                            ? 'bg-[#B86A00] text-white'
+                            : 'bg-[#2F5E9E] text-white';
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => handleUpdateRow(row.id, 'category', cat)}
+                            className={`px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                              active
+                                ? activeBg
+                                : 'bg-neutral-50 dark:bg-[#181A1D] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100'
+                            }`}
+                          >
+                            Cat {cat}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {draftRows.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveRow(row.id)}
+                      className="mt-4 p-2 rounded border border-neutral-200 dark:border-neutral-700 text-neutral-400 hover:text-[#B3261E] hover:border-[#B3261E] cursor-pointer"
+                      title="Remove Row"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Bottom Row: Inspector Comments / Defect Details + Upload or Take Picture */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {/* Inspector Comments & Defect Description */}
+                <div className="lg:col-span-8">
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-600 dark:text-neutral-300 mb-1.5">
+                    <MessageSquare className="w-3.5 h-3.5 text-[#CF641F]" />
+                    <span>Snag Description &amp; Inspector Comments</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={row.comments}
+                    onChange={(e) => handleUpdateRow(row.id, 'comments', e.target.value)}
+                    placeholder="Write snag defect details, exact observation, and required rectification..."
+                    className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#181A1D] text-neutral-900 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:border-[#CF641F]"
+                  />
+                </div>
+
+                {/* Upload or Take Picture */}
+                <div className="lg:col-span-4">
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-600 dark:text-neutral-300 mb-1.5">
+                    <Camera className="w-3.5 h-3.5 text-[#CF641F]" />
+                    <span>Upload or Take Picture ({row.photos.length}/6)</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {/* Take Photo (Camera) */}
+                    <label className="h-12 rounded border border-dashed border-[#CF641F] bg-[#FBEFE6]/60 dark:bg-[#CF641F]/10 hover:bg-[#FBEFE6] dark:hover:bg-[#CF641F]/20 flex items-center justify-center gap-1.5 px-2 text-center cursor-pointer transition-colors">
+                      <Camera className="w-4 h-4 text-[#CF641F] shrink-0" />
+                      <span className="text-xs font-bold text-[#CF641F] whitespace-nowrap">
+                        Take Photo
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={(e) => handleAttachDraftPhoto(row.id, e)}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {/* Upload Picture (Gallery / File) */}
+                    <label className="h-12 rounded border border-dashed border-neutral-400 dark:border-neutral-600 bg-neutral-50 dark:bg-[#181A1D] hover:border-[#CF641F] flex items-center justify-center gap-1.5 px-2 text-center cursor-pointer transition-colors">
+                      <Upload className="w-4 h-4 text-neutral-600 dark:text-neutral-300 shrink-0" />
+                      <span className="text-xs font-bold text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
+                        Upload Picture
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        onChange={(e) => handleAttachDraftPhoto(row.id, e)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Attached Photo Thumbnails */}
+                  {row.photos.length > 0 && (
+                    <div className="flex items-center gap-2 overflow-x-auto pt-2">
+                      {row.photos.map((p, pIdx) => (
+                        <div
+                          key={pIdx}
+                          className="relative w-14 h-12 rounded overflow-hidden border border-neutral-300 dark:border-neutral-700 shrink-0 group"
+                        >
+                          <img
+                            src={p.thumbPath}
+                            alt="Snag"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveDraftPhoto(row.id, pIdx)}
+                            className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 text-white text-[10px] flex items-center justify-center cursor-pointer"
+                            title="Remove photo"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Per-Row Footer Action */}
+              <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Target Rectification Date:{' '}
+                  <strong className="font-mono text-neutral-800 dark:text-neutral-200">
+                    {computeTargetDate(row.category)}
+                  </strong>{' '}
+                  (Cat {row.category})
+                </span>
+                <button
+                  type="button"
+                  disabled={savingRowId === row.id || !!row.savedSnagNo}
+                  onClick={() => handleSaveSingleRow(row)}
+                  className={`px-4 py-1.5 rounded text-xs font-bold text-white transition-colors cursor-pointer whitespace-nowrap ${
+                    row.savedSnagNo
+                      ? 'bg-[#2E7D32]'
+                      : 'bg-[#CF641F] hover:bg-[#b55518]'
+                  }`}
+                >
+                  {row.savedSnagNo
+                    ? `✓ Saved as ${row.savedSnagNo}`
+                    : savingRowId === row.id
+                    ? 'Saving...'
+                    : 'Save This Snag Item →'}
+                </button>
+              </div>
+            </div>
+          ))}
+
+          {/* Bottom Bar to Add More Rows or Save All */}
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+            <button
+              type="button"
+              onClick={handleAddEmptyRow}
+              className="w-full sm:w-auto px-5 py-2.5 rounded bg-[#2B2E33] hover:bg-neutral-800 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-[#CF641F]" />
+              <span>+ Add Another Snag Row</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={submittingBatch}
+              onClick={handleSaveAllRows}
+              className="w-full sm:w-auto px-6 py-2.5 rounded bg-[#CF641F] hover:bg-[#b55518] text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+            >
+              <Send className="w-4 h-4" />
+              <span>
+                {submittingBatch
+                  ? 'Saving All Snag Items...'
+                  : 'Save & Send All Snag Items to Contractor Portal'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* MODE 2: SAVED SNAGS & DE-SNAGGING LIST (Shared Between Inspector & Contractor) */}
+      {viewMode === 'live_snags' && (
+        <div className="space-y-4">
+          {activeLiveSnags.length === 0 ? (
+            <div className="bg-white dark:bg-[#23262B] rounded-lg border border-neutral-200 dark:border-neutral-800 p-10 text-center space-y-3">
+              <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">
+                No active {discipline.toUpperCase()} snags in this project yet.
+              </p>
+              {userRole !== 'con' && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('multi_entry')}
+                  className="px-4 py-2 rounded bg-[#CF641F] text-white text-xs font-bold cursor-pointer"
+                >
+                  Add Snag Items
+                </button>
+              )}
+            </div>
+          ) : (
+            activeLiveSnags.map((snag) => {
+              const snagPhotosGroup = photosBySnagId.get(snag.id) || { before: [], after: [] };
+              const pendingAfter = rectifyPhotos[snag.id] || [];
+              const isClosed = snag.status === 'closed';
+              const isRectified = snag.status === 'rectified';
+              const isRejected = snag.status === 'rejected';
+
+              const catBadgeColor =
+                snag.category === 'A'
+                  ? 'bg-[#B3261E] text-white'
+                  : snag.category === 'B'
+                  ? 'bg-[#B86A00] text-white'
+                  : 'bg-[#2F5E9E] text-white';
+
+              return (
+                <div
+                  key={snag.id}
+                  className="rounded-lg bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 shadow-xs space-y-4"
+                >
+                  {/* Top Row: Snag No + Category + Description + Inspector Accept/Reject Controls */}
+                  <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                    <div className="flex items-start gap-3 flex-1">
+                      <div className="px-2.5 py-1 rounded bg-[#2B2E33] text-white text-xs font-mono font-bold shrink-0 mt-0.5">
+                        {snag.no}
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded text-xs font-bold shrink-0 mt-0.5 ${catBadgeColor}`}
+                      >
+                        Cat {snag.category}
+                      </span>
+                      <div className="space-y-1 flex-1">
+                        <div className="text-sm sm:text-base font-bold text-[#2B2E33] dark:text-white">
+                          {snag.description}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+                          <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                            Area: {snag.area} {snag.grid ? `(${snag.grid})` : ''}
+                          </span>
+                          <span>·</span>
+                          <span>Trade: {snag.tradeCode}</span>
+                          <span>·</span>
+                          <span>Target Date: {snag.targetDate}</span>
+                          <span>·</span>
+                          <span>Inspector: {snag.createdByName}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right Controls: Inspector Accept & Close / Reject */}
+                    <div className="flex items-center gap-2 shrink-0">
+                      {userRole !== 'con' && !isClosed && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busySnagId === snag.id}
+                            onClick={() => handleInspectorDecisionInline(snag, 'closed')}
+                            className="px-3.5 py-2 rounded bg-[#2E7D32] hover:bg-green-800 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>Accept &amp; Close</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busySnagId === snag.id}
+                            onClick={() => handleInspectorDecisionInline(snag, 'rejected')}
+                            className="px-3.5 py-2 rounded bg-[#B3261E] hover:bg-red-800 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <XCircle className="w-4 h-4" />
+                            <span>Reject</span>
+                          </button>
+                        </>
+                      )}
+                      {isClosed && (
+                        <span className="px-3.5 py-2 rounded bg-[#2E7D32]/15 text-[#2E7D32] font-bold text-xs flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Closed (De-Snagged)</span>
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onSelectSnag(snag.id)}
+                        className="px-3 py-2 rounded border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer whitespace-nowrap"
+                      >
+                        Full Details
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 3-Column Workflow Row: 1. Inspector Snag Picture | 2. Contractor Close-Out Picture & Comment | 3. Inspector Comment */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-3 border-t border-neutral-100 dark:border-neutral-800">
+                    {/* 1. Inspector Before Picture */}
+                    <div className="lg:col-span-3 space-y-1.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#B3261E]">
+                        1. Inspector Snag Picture ({snagPhotosGroup.before.length})
+                      </div>
+                      {snagPhotosGroup.before.length > 0 ? (
+                        <div className="flex items-center gap-2 overflow-x-auto">
+                          {snagPhotosGroup.before.map((bp) => (
+                            <img
+                              key={bp.id}
+                              src={bp.storagePath}
+                              alt={snag.no}
+                              referrerPolicy="no-referrer"
+                              onClick={() => onSelectSnag(snag.id)}
+                              className="w-24 h-20 rounded object-cover border border-neutral-300 dark:border-neutral-700 cursor-pointer hover:opacity-90"
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="h-20 rounded border border-dashed border-neutral-300 dark:border-neutral-700 flex items-center justify-center text-xs text-neutral-400">
+                          No Snag Picture
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 2. Contractor Rectification Comment & Close-Out Picture */}
+                    <div className="lg:col-span-6 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#CF641F]">
+                          2. Contractor Rectification &amp; Close-Out Picture
+                        </span>
+                        {isRectified && (
+                          <span className="text-[11px] font-bold text-[#B86A00]">
+                            Awaiting Inspector Acceptance
+                          </span>
+                        )}
+                      </div>
+
+                      {!isClosed ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                          <textarea
+                            rows={2}
+                            value={rectifyNotes[snag.id] ?? snag.actionTaken ?? ''}
+                            onChange={(e) =>
+                              setRectifyNotes((prev) => ({
+                                ...prev,
+                                [snag.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Contractor: Write rectification action taken..."
+                            className="sm:col-span-7 px-3 py-2 text-xs rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#181A1D] text-neutral-900 dark:text-white"
+                          />
+                          <div className="sm:col-span-5 flex flex-col gap-1.5">
+                            <label className="h-10 rounded border border-dashed border-[#CF641F] bg-[#FBEFE6]/50 dark:bg-[#CF641F]/10 hover:bg-[#FBEFE6] flex items-center justify-center gap-1.5 px-2 text-center cursor-pointer">
+                              <Camera className="w-3.5 h-3.5 text-[#CF641F] shrink-0" />
+                              <span className="text-[11px] font-bold text-[#CF641F] truncate">
+                                Upload / Take Close-Out Photo
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                onChange={(e) => handleAttachLiveAfterPhoto(snag, e)}
+                                className="hidden"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              disabled={busySnagId === snag.id}
+                              onClick={() => handleContractorSubmitInline(snag)}
+                              className="h-9 rounded bg-[#CF641F] hover:bg-[#b55518] text-white font-bold text-xs cursor-pointer transition-colors"
+                            >
+                              {busySnagId === snag.id
+                                ? 'Submitting...'
+                                : 'Submit Rectification'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="p-2.5 rounded bg-neutral-50 dark:bg-[#181A1D] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-800 dark:text-neutral-200">
+                          <strong>Rectified:</strong> {snag.actionTaken || 'Completed'}
+                        </div>
+                      )}
+
+                      {(snagPhotosGroup.after.length > 0 || pendingAfter.length > 0) && (
+                        <div className="flex items-center gap-2 overflow-x-auto pt-1">
+                          {snagPhotosGroup.after.map((ap) => (
+                            <img
+                              key={ap.id}
+                              src={ap.storagePath}
+                              alt="Close-out"
+                              referrerPolicy="no-referrer"
+                              onClick={() => onSelectSnag(snag.id)}
+                              className="w-20 h-16 rounded object-cover border-2 border-[#2E7D32] cursor-pointer"
+                            />
+                          ))}
+                          {pendingAfter.map((pa, i) => (
+                            <img
+                              key={i}
+                              src={pa.thumbPath}
+                              alt="Pending Close-out"
+                              referrerPolicy="no-referrer"
+                              className="w-20 h-16 rounded object-cover border-2 border-[#CF641F]"
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 3. Inspector Comment */}
+                    <div className="lg:col-span-3 space-y-1.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                        3. Inspector Comment
+                      </div>
+                      {userRole !== 'con' && !isClosed ? (
+                        <textarea
+                          rows={2}
+                          value={
+                            inspectorComments[snag.id] ??
+                            (isRejected ? snag.rejectionRemark : snag.verificationRemark) ??
+                            ''
+                          }
+                          onChange={(e) =>
+                            setInspectorComments((prev) => ({
+                              ...prev,
+                              [snag.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Inspector verification or rejection comment..."
+                          className="w-full px-3 py-2 text-xs rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#181A1D] text-neutral-900 dark:text-white"
+                        />
+                      ) : (
+                        <div className="p-2.5 rounded bg-neutral-50 dark:bg-[#181A1D] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 min-h-[56px]">
+                          {isClosed
+                            ? snag.verificationRemark ||
+                              `Verified & Accepted by ${snag.verifiedByName}`
+                            : isRejected
+                            ? `Rejected: ${snag.rejectionRemark}`
+                            : 'Pending Inspector review after Contractor attaches Close-Out picture.'}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
