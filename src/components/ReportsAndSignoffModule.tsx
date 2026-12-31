@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
-  CalendarClock,
   CheckCircle2,
   Download,
   FileSpreadsheet,
   FileText,
-  Mail,
   PenTool,
   Printer,
   Trash2,
@@ -47,7 +45,7 @@ interface ReportsAndSignoffProps {
     signatureImagePath: string;
     notes: string;
   }) => Promise<void>;
-  onTriggerDigest: (mode: 'daily_digest' | 'weekly_report') => Promise<void>;
+  onTriggerDigest?: (mode: 'daily_digest' | 'weekly_report') => Promise<void>;
 }
 
 export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
@@ -59,7 +57,6 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
   signoffs,
   currentUserFullName,
   onSaveSignoff,
-  onTriggerDigest,
 }) => {
   // Report Filters
   const [disciplineFilter, setDisciplineFilter] = useState<'all' | 'civil' | 'mep'>('all');
@@ -69,7 +66,6 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
   const [dateTo, setDateTo] = useState<string>('');
   const [includePhotos, setIncludePhotos] = useState<boolean>(true);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
-  const [dispatchMessage, setDispatchMessage] = useState<string | null>(null);
 
   const projectLocations = useMemo(
     () => locations.filter((l) => l.projectId === project.id),
@@ -138,27 +134,6 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
   const effectiveInspectorName = savedSignatureUrl
     ? signerName.trim() || currentUserFullName || 'Consultant Inspector'
     : latestConsultantSignoff?.signerName || signerName.trim() || currentUserFullName || 'Consultant Inspector';
-
-  const ensureInspectorSignoffRecorded = async () => {
-    if (!effectiveInspectorSignature) return false;
-    const alreadyRecorded = signoffs.some(
-      (sg) =>
-        sg.role === 'consultant_insp' &&
-        sg.signatureImagePath === effectiveInspectorSignature
-    );
-    if (!alreadyRecorded) {
-      await onSaveSignoff({
-        projectId: project.id,
-        areaName: signoffArea || projectAreas[0]?.name || 'All Project Areas',
-        stage: signoffStage,
-        role: 'consultant_insp',
-        signerName: effectiveInspectorName,
-        signatureImagePath: effectiveInspectorSignature,
-        notes: 'Auto-attached from saved inspector signature on report dispatch.',
-      });
-    }
-    return true;
-  };
 
   const buildings = useMemo(
     () => projectLocations.filter((l) => l.type === 'building'),
@@ -572,71 +547,11 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
         </div>
       </div>
 
-      {/* 2. Scheduled Weekly Report (Monday 08:00 Asia/Dubai) & Daily 48h Digest */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 rounded-lg p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-[#2B2E33] dark:text-white flex items-center gap-2">
-              <CalendarClock className="w-4 h-4 text-[#CF641F]" />
-              <span>Automated Scheduled Reports &amp; Daily Digest</span>
-            </h2>
-            <span className="text-xs font-mono text-[#2E7D32] font-semibold">
-              Asia/Dubai (GST · UTC+4)
-            </span>
-          </div>
-
-          <p className="text-xs text-neutral-600 dark:text-neutral-300">
-            Weekly PDF &amp; Excel register reports are automatically dispatched every{' '}
-            <strong>Monday at 08:00 Asia/Dubai</strong> to the Project Director (PD), Resident Engineer (RE), and Contractor Project Managers. Daily digests notify teams of items due within 48 hours and overdue.
-          </p>
-
-          {dispatchMessage && (
-            <div className="p-2.5 rounded bg-[#2E7D32]/15 text-[#2E7D32] text-xs font-semibold">
-              {dispatchMessage}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2.5 pt-2">
-            <button
-              type="button"
-              onClick={async () => {
-                const sigAttached = await ensureInspectorSignoffRecorded();
-                await onTriggerDigest('weekly_report');
-                setDispatchMessage(
-                  sigAttached
-                    ? `Dispatched Weekly Snagging Report (Monday 08:00 GST format) to PD, RE, and Contractor PMs with ${effectiveInspectorName}'s signature attached.`
-                    : 'Dispatched Weekly Snagging Report (Monday 08:00 GST format) to PD, RE, and Contractor PMs.'
-                );
-              }}
-              className="min-h-[40px] px-3.5 py-2 rounded-md bg-[#2B2E33] text-white text-xs font-semibold hover:bg-neutral-800 flex items-center gap-1.5 cursor-pointer"
-            >
-              <Mail className="w-3.5 h-3.5 text-[#CF641F]" />
-              <span>Dispatch Weekly Report Now</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={async () => {
-                const sigAttached = await ensureInspectorSignoffRecorded();
-                await onTriggerDigest('daily_digest');
-                setDispatchMessage(
-                  sigAttached
-                    ? `Dispatched 48-Hour Due & Overdue Daily Digest via Email & Web Push with ${effectiveInspectorName}'s signature attached.`
-                    : 'Dispatched 48-Hour Due & Overdue Daily Digest via Email & Web Push.'
-                );
-              }}
-              className="min-h-[40px] px-3.5 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
-            >
-              Send Daily 48h &amp; Overdue Digest
-            </button>
-          </div>
-        </div>
-
-        {/* 3. Area De-Snagging Handover Certificates */}
-        <div className="bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 rounded-lg p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-[#2B2E33] dark:text-white flex items-center gap-2">
-              <Award className="w-4 h-4 text-[#CF641F]" />
+      {/* 2. Area De-Snagging Handover Certificates */}
+      <div className="bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 rounded-lg p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-[#2B2E33] dark:text-white flex items-center gap-2">
+            <Award className="w-4 h-4 text-[#CF641F]" />
               <span>Handover Certificates per Area</span>
             </h2>
             <span className="text-xs text-neutral-500">
@@ -685,10 +600,9 @@ export const ReportsAndSignoffModule: React.FC<ReportsAndSignoffProps> = ({
               </div>
             ))}
           </div>
-        </div>
       </div>
 
-      {/* 4. Digital Sign-Off per Inspection Round (4 Roles) */}
+      {/* 3. Digital Sign-Off per Inspection Round (4 Roles) */}
       <div className="bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 rounded-lg p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>

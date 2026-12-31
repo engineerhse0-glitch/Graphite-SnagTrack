@@ -1071,7 +1071,7 @@ export async function getBootstrapBundle(userCtx: UserContext) {
     const role = isGlobalPdOrRe
       ? userCtx.profile.defaultRole
       : roleByProject.get(n.projectId || '') || userCtx.profile.defaultRole;
-    if (n.recipientRole && role === n.recipientRole) return true;
+    if (n.recipientRole && role === n.recipientRole && (!n.recipientOrgId || n.recipientOrgId === userCtx.profile.organisationId)) return true;
     if (isGlobalPdOrRe) return true;
     return false;
   });
@@ -1721,6 +1721,34 @@ export async function upsertSnagRecord(
       createdAt: now,
       updatedAt: now,
     });
+
+    const notifTitle = `New Snag Raised · ${createdSnag.no}`;
+    const notifBody = `${userCtx.profile.fullName} raised Cat. ${createdSnag.category} (${createdSnag.tradeCode}) at ${createdSnag.area || 'Site'}: ${createdSnag.description.slice(0, 90)}`;
+    const clientOrgs = store.organisations.filter((o) => o.type === 'Client');
+    const makeNotif = (recipientRole: string, recipientOrgId: string | null, suffix: string) => ({
+      id: `nt-${Date.now()}-${suffix}`,
+      projectId: createdSnag.projectId,
+      recipientUserId: null,
+      recipientOrgId,
+      recipientRole,
+      type: 'assignment',
+      title: recipientRole === 'con' ? `New Snag Assigned · ${createdSnag.no}` : notifTitle,
+      body: notifBody,
+      snagId: createdSnag.id,
+      snagNo: createdSnag.no,
+      read: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    store.notifications.unshift(makeNotif('re', null, 're'));
+    store.notifications.unshift(makeNotif('pd', null, 'pd'));
+    clientOrgs.forEach((org, idx) => {
+      store.notifications.unshift(makeNotif('', org.id, `client-${idx}`));
+    });
+    if (createdSnag.actionByOrgId) {
+      store.notifications.unshift(makeNotif('con', createdSnag.actionByOrgId, 'con'));
+    }
+
     saveServerMemoryDb();
     return createdSnag;
   }
@@ -1837,18 +1865,67 @@ export async function upsertSnagRecord(
       deviceId: payload.deviceId || 'web-client',
     });
 
+    const notifTitle = `New Snag Raised · ${createdSnag.no}`;
+    const notifBody = `${userCtx.profile.fullName} raised Cat. ${createdSnag.category} (${createdSnag.tradeCode}) at ${createdSnag.area || 'Site'}: ${createdSnag.description.slice(0, 90)}`;
+    const clientOrgs = await db
+      .select({ id: organisations.id })
+      .from(organisations)
+      .where(eq(organisations.type, 'Client'));
+
+    const notifRows: {
+      projectId: string;
+      recipientOrgId?: string | null;
+      recipientRole: string;
+      type: string;
+      title: string;
+      body: string;
+      snagId: string;
+      snagNo: string;
+    }[] = [
+      {
+        projectId: createdSnag.projectId,
+        recipientRole: 're',
+        type: 'assignment',
+        title: notifTitle,
+        body: notifBody,
+        snagId: createdSnag.id,
+        snagNo: createdSnag.no,
+      },
+      {
+        projectId: createdSnag.projectId,
+        recipientRole: 'pd',
+        type: 'assignment',
+        title: notifTitle,
+        body: notifBody,
+        snagId: createdSnag.id,
+        snagNo: createdSnag.no,
+      },
+      ...clientOrgs.map((org) => ({
+        projectId: createdSnag.projectId,
+        recipientOrgId: org.id,
+        recipientRole: '',
+        type: 'assignment',
+        title: notifTitle,
+        body: notifBody,
+        snagId: createdSnag.id,
+        snagNo: createdSnag.no,
+      })),
+    ];
+
     if (createdSnag.actionByOrgId) {
-      await db.insert(notifications).values({
+      notifRows.push({
         projectId: createdSnag.projectId,
         recipientOrgId: createdSnag.actionByOrgId,
         recipientRole: 'con',
         type: 'assignment',
         title: `New Snag Assigned · ${createdSnag.no}`,
-        body: `Cat. ${createdSnag.category} (${createdSnag.tradeCode}) at ${createdSnag.area || 'Site'}: ${createdSnag.description.slice(0, 90)}`,
+        body: notifBody,
         snagId: createdSnag.id,
         snagNo: createdSnag.no,
       });
     }
+
+    await db.insert(notifications).values(notifRows);
 
     return createdSnag;
   } catch (error: any) {

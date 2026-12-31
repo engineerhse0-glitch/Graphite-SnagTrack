@@ -290,12 +290,12 @@ export default function App() {
   }, []);
 
   // A2 & A3: Hydrate workspace bundle from Server Database; IndexedDB is strictly an offline cache
-  const loadWorkspace = useCallback(async () => {
+  const loadWorkspace = useCallback(async (opts?: { silent?: boolean }) => {
     if (!isAuthenticated || !activePersonaUid) {
       setIsLoading(false);
       return;
     }
-    setIsLoading(true);
+    if (!opts?.silent) setIsLoading(true);
     try {
       if (isEffectiveOnline) {
         const data: WorkspaceBundle = await apiFetch('/api/bootstrap');
@@ -465,14 +465,52 @@ export default function App() {
 
   useEffect(() => {
     const onFocus = () => {
-      if (isEffectiveOnline && isAuthenticated) loadWorkspace();
+      if (isEffectiveOnline && isAuthenticated) loadWorkspace({ silent: true });
     };
     window.addEventListener('focus', onFocus);
+
+    // Real-time Server-Sent Events stream for instant updates across RE, Admin, Client, and Contractor portals
+    let eventSource: EventSource | null = null;
+    if (isEffectiveOnline && isAuthenticated && typeof EventSource !== 'undefined') {
+      try {
+        eventSource = new EventSource('/api/events/stream');
+        eventSource.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data || '{}');
+            if (msg?.type && msg.type !== 'connected') {
+              loadWorkspace({ silent: true });
+            }
+          } catch {
+            // ignore non-JSON frames
+          }
+        };
+      } catch {
+        eventSource = null;
+      }
+    }
+
+    // Same-browser cross-tab sync so multiple open role portals update immediately (works in fallback mode too)
+    let bc: BroadcastChannel | null = null;
+    if (isAuthenticated && typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel('snagtrack-live-sync');
+        bc.onmessage = (ev) => {
+          if (ev?.data?.type) {
+            loadWorkspace({ silent: true });
+          }
+        };
+      } catch {
+        bc = null;
+      }
+    }
+
     const interval = setInterval(() => {
-      if (isEffectiveOnline && isAuthenticated) loadWorkspace();
+      if (isEffectiveOnline && isAuthenticated) loadWorkspace({ silent: true });
     }, 10000);
     return () => {
       window.removeEventListener('focus', onFocus);
+      if (eventSource) eventSource.close();
+      if (bc) bc.close();
       clearInterval(interval);
     };
   }, [isEffectiveOnline, isAuthenticated, loadWorkspace]);
@@ -718,7 +756,16 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      await loadWorkspace();
+      await loadWorkspace({ silent: true });
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('snagtrack-live-sync');
+          bc.postMessage({ type: 'snag_created', projectId: payload.projectId, ts: Date.now() });
+          bc.close();
+        } catch {
+          // ignore
+        }
+      }
     } else {
       const localSnagId = `local-${payload.clientUuid}`;
       const optimisticSnag: SnagRecord = {
@@ -819,7 +866,16 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      await loadWorkspace();
+      await loadWorkspace({ silent: true });
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('snagtrack-live-sync');
+          bc.postMessage({ type: 'snag_updated', snagId: params.snagId, ts: Date.now() });
+          bc.close();
+        } catch {
+          // ignore
+        }
+      }
     } else {
       await localDb.outbox.add({
         clientUuid: `trans-${Date.now()}`,

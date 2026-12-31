@@ -1087,6 +1087,71 @@ export function handleClientFallbackApi(
       at: nowIso,
       deviceId: body.deviceId || 'web-client',
     });
+    const notifTitle = `New Snag Raised · ${snag.no}`;
+    const notifBody = `${currentUser.fullName} raised Cat. ${snag.category} (${snag.tradeCode}) at ${snag.area || 'Site'}: ${String(snag.description || '').slice(0, 90)}`;
+    const clientOrgs = store.organisations.filter((o) => o.type === 'Client');
+    store.notifications.unshift(
+      {
+        id: `nt-${Date.now()}-re`,
+        projectId: snag.projectId,
+        recipientUserId: null,
+        recipientOrgId: null,
+        recipientRole: 're',
+        type: 'assignment',
+        title: notifTitle,
+        body: notifBody,
+        snagId: snag.id,
+        snagNo: snag.no,
+        read: false,
+        createdAt: nowIso,
+      },
+      {
+        id: `nt-${Date.now()}-pd`,
+        projectId: snag.projectId,
+        recipientUserId: null,
+        recipientOrgId: null,
+        recipientRole: 'pd',
+        type: 'assignment',
+        title: notifTitle,
+        body: notifBody,
+        snagId: snag.id,
+        snagNo: snag.no,
+        read: false,
+        createdAt: nowIso,
+      }
+    );
+    clientOrgs.forEach((org, idx) => {
+      store.notifications.unshift({
+        id: `nt-${Date.now()}-cl-${idx}`,
+        projectId: snag.projectId,
+        recipientUserId: null,
+        recipientOrgId: org.id,
+        recipientRole: '',
+        type: 'assignment',
+        title: notifTitle,
+        body: notifBody,
+        snagId: snag.id,
+        snagNo: snag.no,
+        read: false,
+        createdAt: nowIso,
+      });
+    });
+    if (snag.actionByOrgId) {
+      store.notifications.unshift({
+        id: `nt-${Date.now()}-con`,
+        projectId: snag.projectId,
+        recipientUserId: null,
+        recipientOrgId: snag.actionByOrgId,
+        recipientRole: 'con',
+        type: 'assignment',
+        title: `New Snag Assigned · ${snag.no}`,
+        body: notifBody,
+        snagId: snag.id,
+        snagNo: snag.no,
+        read: false,
+        createdAt: nowIso,
+      });
+    }
     saveStore(store);
     return snag;
   }

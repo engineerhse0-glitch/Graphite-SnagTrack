@@ -48,6 +48,49 @@ const PORT = Number(process.env.PORT) || 3000;
 app.use(express.json({ limit: '25mb' }));
 app.use('/src/assets', express.static(path.join(process.cwd(), 'src/assets')));
 
+// Lightweight real-time sync stream (SSE) — sends only opaque refresh events;
+// clients re-fetch role-filtered data through authenticated /api/bootstrap.
+const sseClients = new Set<express.Response>();
+function broadcastWorkspaceUpdate(payload: {
+  type: string;
+  projectId?: string;
+  snagNo?: string;
+  area?: string;
+}) {
+  const message = `data: ${JSON.stringify({ ...payload, ts: Date.now() })}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(message);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+
+app.get('/api/events/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+  res.write(`data: ${JSON.stringify({ type: 'connected', ts: Date.now() })}\n\n`);
+  sseClients.add(res);
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': keepalive\n\n');
+    } catch {
+      clearInterval(heartbeat);
+      sseClients.delete(res);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    sseClients.delete(res);
+  });
+});
+
 function logApiError(req: express.Request, error: any) {
   console.error(
     `[API ERROR] ${new Date().toISOString()} ${req.method} ${req.originalUrl}:`,
@@ -98,6 +141,12 @@ app.post('/api/snags', requireAuth, async (req: AuthRequest, res) => {
   try {
     const userCtx = await getReqUserContext(req);
     const snag = await upsertSnagRecord(userCtx, req.body);
+    broadcastWorkspaceUpdate({
+      type: 'snag_created',
+      projectId: snag.projectId,
+      snagNo: snag.no,
+      area: snag.area,
+    });
     res.json(snag);
   } catch (error: any) {
     logApiError(req, error);
@@ -113,6 +162,12 @@ app.post('/api/snags/:id/transition', requireAuth, async (req: AuthRequest, res)
     const updated = await transitionSnagServer(userCtx, {
       snagId: req.params.id,
       ...req.body,
+    });
+    broadcastWorkspaceUpdate({
+      type: 'snag_updated',
+      projectId: updated.projectId,
+      snagNo: updated.no,
+      area: updated.area,
     });
     res.json(updated);
   } catch (error: any) {
@@ -141,6 +196,10 @@ app.post('/api/snags/bulk-rectify', requireAuth, async (req: AuthRequest, res) =
       });
       results.push(updated);
     }
+    broadcastWorkspaceUpdate({
+      type: 'snag_updated',
+      projectId: results[0]?.projectId,
+    });
     res.json({ updatedCount: results.length, snags: results });
   } catch (error: any) {
     logApiError(req, error);
@@ -179,6 +238,7 @@ app.post('/api/snags/:id/target-date', requireAuth, async (req: AuthRequest, res
         updatedAt: new Date(),
       });
       saveServerMemoryDb();
+      broadcastWorkspaceUpdate({ type: 'snag_updated', projectId: snag.projectId, snagNo: snag.no });
       return res.json(snag);
     }
 
@@ -216,6 +276,7 @@ app.post('/api/snags/:id/target-date', requireAuth, async (req: AuthRequest, res
       deviceId: deviceId || 'web-client',
     });
 
+    broadcastWorkspaceUpdate({ type: 'snag_updated', projectId: updated.projectId, snagNo: updated.no });
     res.json(updated);
   } catch (error: any) {
     logApiError(req, error);
@@ -250,6 +311,7 @@ app.post('/api/snags/:id/photos', requireAuth, async (req: AuthRequest, res) => 
         return item;
       });
       saveServerMemoryDb();
+      broadcastWorkspaceUpdate({ type: 'snag_updated' });
       return res.json(inserted);
     }
 
@@ -281,6 +343,7 @@ app.post('/api/snags/:id/photos', requireAuth, async (req: AuthRequest, res) => 
       )
       .returning();
 
+    broadcastWorkspaceUpdate({ type: 'snag_updated' });
     res.json(inserted);
   } catch (error: any) {
     logApiError(req, error);
@@ -317,6 +380,7 @@ app.delete('/api/snags/:id/photos/:photoId', requireAuth, async (req: AuthReques
       return res.status(404).json({ error: 'Photo not found.' });
     }
 
+    broadcastWorkspaceUpdate({ type: 'snag_updated' });
     res.json({ ok: true, id: photoId });
   } catch (error: any) {
     logApiError(req, error);
@@ -348,6 +412,7 @@ app.post('/api/snags/:id/void', requireAuth, async (req: AuthRequest, res) => {
       snag.voidReason = reason.trim();
       snag.updatedAt = new Date();
       saveServerMemoryDb();
+      broadcastWorkspaceUpdate({ type: 'snag_updated', projectId: snag.projectId, snagNo: snag.no });
       return res.json(snag);
     }
 
@@ -374,6 +439,7 @@ app.post('/api/snags/:id/void', requireAuth, async (req: AuthRequest, res) => {
       deviceId: deviceId || 'web-client',
     });
 
+    broadcastWorkspaceUpdate({ type: 'snag_updated', projectId: updated.projectId, snagNo: updated.no });
     res.json(updated);
   } catch (error: any) {
     logApiError(req, error);
@@ -442,6 +508,7 @@ app.post('/api/extensions', requireAuth, async (req: AuthRequest, res) => {
       deviceId: deviceId || 'web-client',
     });
 
+    broadcastWorkspaceUpdate({ type: 'snag_updated', projectId: snag.projectId, snagNo: snag.no });
     res.json(ext);
   } catch (error: any) {
     logApiError(req, error);
@@ -469,6 +536,7 @@ app.post('/api/extensions/:id/decide', requireAuth, async (req: AuthRequest, res
         if (snag) snag.targetDate = ext.newDate;
       }
       saveServerMemoryDb();
+      broadcastWorkspaceUpdate({ type: 'snag_updated' });
       return res.json(ext);
     }
 
@@ -518,6 +586,7 @@ app.post('/api/extensions/:id/decide', requireAuth, async (req: AuthRequest, res
       deviceId: deviceId || 'web-client',
     });
 
+    broadcastWorkspaceUpdate({ type: 'snag_updated', projectId: snag.projectId, snagNo: snag.no });
     res.json(updatedExt);
   } catch (error: any) {
     logApiError(req, error);
@@ -1378,6 +1447,7 @@ app.post('/api/signoffs', requireAuth, async (req: AuthRequest, res) => {
       };
       store.signoffs.push(created);
       saveServerMemoryDb();
+      broadcastWorkspaceUpdate({ type: 'signoff_updated', projectId });
       return res.json(created);
     }
 
@@ -1396,6 +1466,7 @@ app.post('/api/signoffs', requireAuth, async (req: AuthRequest, res) => {
       })
       .returning();
 
+    broadcastWorkspaceUpdate({ type: 'signoff_updated', projectId });
     res.json(created);
   } catch (error: any) {
     logApiError(req, error);

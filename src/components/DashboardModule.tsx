@@ -1463,7 +1463,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
       )}
 
       {/* TAB 4: REPORTS & SIGN-OFF */}
-      {subTab === 'reports' && onSaveSignoff && onTriggerDigest && (
+      {subTab === 'reports' && onSaveSignoff && (
         <ReportsAndSignoffModule
           project={activeProject}
           snags={validSnags}
