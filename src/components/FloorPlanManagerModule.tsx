@@ -811,21 +811,22 @@ export const FloorPlanManagerModule: React.FC<FloorPlanManagerModuleProps> = ({
               </div>
 
               {activeLevel.floorPlanUrl ? (
-                <div
-                  ref={canvasRef}
-                  onPointerDown={handleCanvasPointerDown}
-                  onPointerMove={handleCanvasPointerMove}
-                  onPointerUp={handleCanvasPointerUp}
-                  className={`relative w-full aspect-16/9 rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-700 bg-white select-none ${
-                    drawMode ? 'cursor-crosshair touch-none' : 'cursor-default'
-                  }`}
-                >
-                  <img
-                    src={activeLevel.floorPlanUrl}
-                    alt={activeLevel.name}
-                    draggable={false}
-                    className="w-full h-full object-contain bg-white"
-                  />
+                <div className="w-full flex justify-center items-center rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-700 bg-white">
+                  <div
+                    ref={canvasRef}
+                    onPointerDown={handleCanvasPointerDown}
+                    onPointerMove={handleCanvasPointerMove}
+                    onPointerUp={handleCanvasPointerUp}
+                    className={`relative inline-block max-w-full overflow-hidden select-none ${
+                      drawMode ? 'cursor-crosshair touch-none' : 'cursor-default'
+                    }`}
+                  >
+                    <img
+                      src={activeLevel.floorPlanUrl}
+                      alt={activeLevel.name}
+                      draggable={false}
+                      className="block max-h-[580px] w-auto max-w-full h-auto bg-white"
+                    />
 
                   {/* Mapped Room Zones */}
                   {levelRooms.map((room) => {
@@ -894,6 +895,7 @@ export const FloorPlanManagerModule: React.FC<FloorPlanManagerModuleProps> = ({
                       </span>
                     </div>
                   )}
+                  </div>
                 </div>
               ) : (
                 <div className="py-16 border-2 border-dashed border-neutral-300 dark:border-neutral-700 rounded-lg text-center space-y-2">

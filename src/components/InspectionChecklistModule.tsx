@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Camera,
   CheckCircle2,
@@ -12,6 +12,8 @@ import {
   Compass,
   ChevronDown,
   ChevronUp,
+  Mic,
+  MicOff,
 } from 'lucide-react';
 import type {
   Project,
@@ -246,6 +248,103 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
   >({});
   const [inspectorComments, setInspectorComments] = useState<Record<string, string>>({});
   const [busySnagId, setBusySnagId] = useState<string | null>(null);
+  const [listeningTarget, setListeningTarget] = useState<{
+    kind: 'draft' | 'live';
+    id: string;
+  } | null>(null);
+  const recognitionRef = useRef<any>(null);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, []);
+
+  const toggleVoiceDictation = (kind: 'draft' | 'live', id: string) => {
+    if (listeningTarget?.kind === kind && listeningTarget?.id === id) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      setListeningTarget(null);
+      return;
+    }
+
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+    }
+
+    const SpeechRecognition =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setBannerMsg(
+        'Voice-to-text is not supported in this browser. Please use Chrome, Edge, or Safari.'
+      );
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'en-GB';
+      recognition.continuous = true;
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        setListeningTarget({ kind, id });
+        setBannerMsg('Listening... speak your snag observation clearly. Tap Stop when finished.');
+      };
+      recognition.onend = () => {
+        setListeningTarget((prev) =>
+          prev?.kind === kind && prev?.id === id ? null : prev
+        );
+      };
+      recognition.onerror = () => {
+        setListeningTarget((prev) =>
+          prev?.kind === kind && prev?.id === id ? null : prev
+        );
+      };
+      recognition.onresult = (event: any) => {
+        let spoken = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          if (event.results[i]?.isFinal) {
+            spoken += `${event.results[i][0]?.transcript || ''} `;
+          }
+        }
+        const clean = spoken.trim();
+        if (!clean) return;
+        if (kind === 'draft') {
+          setDraftRows((prev) =>
+            prev.map((row) =>
+              row.id === id
+                ? { ...row, comments: row.comments ? `${row.comments.trim()} ${clean}` : clean }
+                : row
+            )
+          );
+        } else {
+          setInspectorComments((prev) => ({
+            ...prev,
+            [id]: prev[id] ? `${prev[id].trim()} ${clean}` : clean,
+          }));
+        }
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch {
+      setListeningTarget(null);
+      setBannerMsg('Could not start microphone. Please allow microphone access and try again.');
+    }
+  };
 
   const disciplineTrades = useMemo(
     () => trades.filter((t) => t.discipline === discipline),
@@ -995,56 +1094,57 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
                   </div>
                 )}
 
-                {/* Interactive Floor Plan Canvas */}
-                <div
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const pinX = Math.max(
-                      0,
-                      Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100))
-                    );
-                    const pinY = Math.max(
-                      0,
-                      Math.min(100, Math.round(((e.clientY - rect.top) / rect.height) * 100))
-                    );
-                    const matchedRoom = levelRooms.find((room) => {
-                      const z = parseFloorPlanZone(room);
-                      if (!z) return false;
-                      return pinX >= z.x && pinX <= z.x + z.w && pinY >= z.y && pinY <= z.y + z.h;
-                    });
-                    if (matchedRoom) {
-                      triggerRoomSelect(matchedRoom, pinX, pinY);
-                      return;
-                    }
-                    const matchedPreset = visiblePresetZones.find(
-                      (z) => pinX >= z.x && pinX <= z.x + z.w && pinY >= z.y && pinY <= z.y + z.h
-                    );
-                    if (matchedPreset) {
+                {/* Interactive Floor Plan Canvas (image-hugging wrapper keeps overlays strictly inside drawing) */}
+                <div className="w-full flex justify-center items-center rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-700 bg-white">
+                  <div
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pinX = Math.max(
+                        0,
+                        Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100))
+                      );
+                      const pinY = Math.max(
+                        0,
+                        Math.min(100, Math.round(((e.clientY - rect.top) / rect.height) * 100))
+                      );
+                      const matchedRoom = levelRooms.find((room) => {
+                        const z = parseFloorPlanZone(room);
+                        if (!z) return false;
+                        return pinX >= z.x && pinX <= z.x + z.w && pinY >= z.y && pinY <= z.y + z.h;
+                      });
+                      if (matchedRoom) {
+                        triggerRoomSelect(matchedRoom, pinX, pinY);
+                        return;
+                      }
+                      const matchedPreset = visiblePresetZones.find(
+                        (z) => pinX >= z.x && pinX <= z.x + z.w && pinY >= z.y && pinY <= z.y + z.h
+                      );
+                      if (matchedPreset) {
+                        applyFloorPlanSelection({
+                          area: matchedPreset.name,
+                          grid: matchedPreset.grid || computeGridRefFromPin(pinX, pinY),
+                          pinX,
+                          pinY,
+                          discipline: matchedPreset.discipline,
+                          tradeCode: matchedPreset.tradeCode,
+                        });
+                        return;
+                      }
                       applyFloorPlanSelection({
-                        area: matchedPreset.name,
-                        grid: matchedPreset.grid || computeGridRefFromPin(pinX, pinY),
+                        area: '',
+                        grid: computeGridRefFromPin(pinX, pinY),
                         pinX,
                         pinY,
-                        discipline: matchedPreset.discipline,
-                        tradeCode: matchedPreset.tradeCode,
                       });
-                      return;
-                    }
-                    applyFloorPlanSelection({
-                      area: '',
-                      grid: computeGridRefFromPin(pinX, pinY),
-                      pinX,
-                      pinY,
-                    });
-                  }}
-                  className="relative w-full aspect-16/9 max-h-[420px] rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-700 bg-white cursor-crosshair select-none"
-                >
-                  <img
-                    src={activeLevel?.floorPlanUrl || GENERATED_IMAGES.floorPlan}
-                    alt={activeLevel ? `${activeLevel.name} Floor Plan` : 'Level Floor Plan'}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-contain bg-white"
-                  />
+                    }}
+                    className="relative inline-block max-w-full overflow-hidden cursor-crosshair select-none"
+                  >
+                    <img
+                      src={activeLevel?.floorPlanUrl || GENERATED_IMAGES.floorPlan}
+                      alt={activeLevel ? `${activeLevel.name} Floor Plan` : 'Level Floor Plan'}
+                      referrerPolicy="no-referrer"
+                      className="block max-h-[480px] w-auto max-w-full h-auto bg-white"
+                    />
 
                   {/* Clickable Custom Mapped Room Zones */}
                   {levelRooms.map((room) => {
@@ -1204,6 +1304,7 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
                       </span>
                     </div>
                   )}
+                  </div>
                 </div>
 
                 {/* Legend & Helper Text */}
@@ -1401,15 +1502,42 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                 {/* Inspector Comments & Defect Description */}
                 <div className="lg:col-span-8">
-                  <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-600 dark:text-neutral-300 mb-1.5">
-                    <MessageSquare className="w-3.5 h-3.5 text-[#CF641F]" />
-                    <span>Snag Description &amp; Inspector Comments</span>
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-600 dark:text-neutral-300">
+                      <MessageSquare className="w-3.5 h-3.5 text-[#CF641F]" />
+                      <span>Snag Description &amp; Inspector Comments</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleVoiceDictation('draft', row.id);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        listeningTarget?.kind === 'draft' && listeningTarget?.id === row.id
+                          ? 'bg-[#B3261E] text-white animate-pulse'
+                          : 'bg-[#FBEFE6] dark:bg-[#CF641F]/15 text-[#CF641F] border border-[#CF641F]/40 hover:bg-[#CF641F] hover:text-white'
+                      }`}
+                      title="Dictate snag comment using voice-to-text"
+                    >
+                      {listeningTarget?.kind === 'draft' && listeningTarget?.id === row.id ? (
+                        <>
+                          <MicOff className="w-3.5 h-3.5" />
+                          <span>Stop Listening</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-3.5 h-3.5" />
+                          <span>Voice to Text</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                   <textarea
                     rows={2}
                     value={row.comments}
                     onChange={(e) => handleUpdateRow(row.id, 'comments', e.target.value)}
-                    placeholder="Write snag defect details, exact observation, and required rectification..."
+                    placeholder="Write or dictate snag defect details, exact observation, and required rectification..."
                     className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#181A1D] text-neutral-900 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:border-[#CF641F]"
                   />
                 </div>
@@ -1767,8 +1895,34 @@ export const InspectionChecklistModule: React.FC<InspectionChecklistModuleProps>
 
                     {/* 3. Inspector Comment */}
                     <div className="lg:col-span-3 space-y-1.5">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-                        3. Inspector Comment
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                          3. Inspector Comment
+                        </div>
+                        {userRole !== 'con' && !isClosed && (
+                          <button
+                            type="button"
+                            onClick={() => toggleVoiceDictation('live', snag.id)}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                              listeningTarget?.kind === 'live' && listeningTarget?.id === snag.id
+                                ? 'bg-[#B3261E] text-white animate-pulse'
+                                : 'bg-[#FBEFE6] dark:bg-[#CF641F]/15 text-[#CF641F] hover:bg-[#CF641F] hover:text-white'
+                            }`}
+                            title="Dictate inspector comment"
+                          >
+                            {listeningTarget?.kind === 'live' && listeningTarget?.id === snag.id ? (
+                              <>
+                                <MicOff className="w-3 h-3" />
+                                <span>Stop</span>
+                              </>
+                            ) : (
+                              <>
+                                <Mic className="w-3 h-3" />
+                                <span>Voice</span>
+                              </>
+                            )}
+                          </button>
+                        )}
                       </div>
                       {userRole !== 'con' && !isClosed ? (
                         <textarea

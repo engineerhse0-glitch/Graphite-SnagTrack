@@ -471,60 +471,61 @@ export const FloorPlanPinViewer: React.FC<FloorPlanPinViewerProps> = ({
 
       {/* Interactive Floor Plan Canvas */}
       <div className="bg-white dark:bg-[#23262B] border border-neutral-200 dark:border-neutral-800 rounded-lg p-4">
-        <div
-          onClick={(e) => {
-            if (!activeLevel) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            const pinX = Math.round(((e.clientX - rect.left) / rect.width) * 100);
-            const pinY = Math.round(((e.clientY - rect.top) / rect.height) * 100);
-            // Hit-test mapped room zones first in case click landed on a child edge or label
-            const matchedRoom = levelRooms.find((room) => {
-              const z = parseFloorPlanZone(room);
-              if (!z) return false;
-              return pinX >= z.x && pinX <= z.x + z.w && pinY >= z.y && pinY <= z.y + z.h;
-            });
-            if (matchedRoom) {
-              triggerRoomSnag(matchedRoom, pinX, pinY);
-              return;
-            }
-            const matchedPreset = visiblePresetZones.find(
-              (z) => pinX >= z.x && pinX <= z.x + z.w && pinY >= z.y && pinY <= z.y + z.h
-            );
-            if (matchedPreset) {
+        <div className="w-full flex justify-center items-center rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-700 bg-white">
+          <div
+            onClick={(e) => {
+              if (!activeLevel) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const pinX = Math.round(((e.clientX - rect.left) / rect.width) * 100);
+              const pinY = Math.round(((e.clientY - rect.top) / rect.height) * 100);
+              // Hit-test mapped room zones first in case click landed on a child edge or label
+              const matchedRoom = levelRooms.find((room) => {
+                const z = parseFloorPlanZone(room);
+                if (!z) return false;
+                return pinX >= z.x && pinX <= z.x + z.w && pinY >= z.y && pinY <= z.y + z.h;
+              });
+              if (matchedRoom) {
+                triggerRoomSnag(matchedRoom, pinX, pinY);
+                return;
+              }
+              const matchedPreset = visiblePresetZones.find(
+                (z) => pinX >= z.x && pinX <= z.x + z.w && pinY >= z.y && pinY <= z.y + z.h
+              );
+              if (matchedPreset) {
+                onRaiseSnagAtPin({
+                  buildingId: selectedBuildingId || activeLevel.parentId || buildings[0]?.id || '',
+                  levelId: activeLevel.id,
+                  area: matchedPreset.name,
+                  grid: matchedPreset.grid || computeGridRefFromPin(pinX, pinY),
+                  discipline: matchedPreset.discipline,
+                  tradeCode: matchedPreset.tradeCode,
+                  actionByOrgId: resolveContractorForDiscipline(
+                    organisations,
+                    matchedPreset.discipline,
+                    mainContractorOrgId
+                  ),
+                  pinX,
+                  pinY,
+                });
+                return;
+              }
               onRaiseSnagAtPin({
                 buildingId: selectedBuildingId || activeLevel.parentId || buildings[0]?.id || '',
                 levelId: activeLevel.id,
-                area: matchedPreset.name,
-                grid: matchedPreset.grid || computeGridRefFromPin(pinX, pinY),
-                discipline: matchedPreset.discipline,
-                tradeCode: matchedPreset.tradeCode,
-                actionByOrgId: resolveContractorForDiscipline(
-                  organisations,
-                  matchedPreset.discipline,
-                  mainContractorOrgId
-                ),
+                area: '',
+                grid: computeGridRefFromPin(pinX, pinY),
                 pinX,
                 pinY,
               });
-              return;
-            }
-            onRaiseSnagAtPin({
-              buildingId: selectedBuildingId || activeLevel.parentId || buildings[0]?.id || '',
-              levelId: activeLevel.id,
-              area: '',
-              grid: computeGridRefFromPin(pinX, pinY),
-              pinX,
-              pinY,
-            });
-          }}
-          className="relative w-full aspect-16/9 rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-700 bg-white cursor-crosshair select-none"
-        >
-          <img
-            src={activeLevel?.floorPlanUrl || GENERATED_IMAGES.floorPlan}
-            alt="Level CAD Floor Plan"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-contain bg-white"
-          />
+            }}
+            className="relative inline-block max-w-full overflow-hidden cursor-crosshair select-none"
+          >
+            <img
+              src={activeLevel?.floorPlanUrl || GENERATED_IMAGES.floorPlan}
+              alt="Level CAD Floor Plan"
+              referrerPolicy="no-referrer"
+              className="block max-h-[640px] w-auto max-w-full h-auto bg-white"
+            />
 
           {/* Clickable Room / Classroom Zones */}
           {levelRooms.map((room) => {
@@ -642,6 +643,7 @@ export const FloorPlanPinViewer: React.FC<FloorPlanPinViewerProps> = ({
               </button>
             );
           })}
+          </div>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between text-xs text-neutral-500 gap-2">
